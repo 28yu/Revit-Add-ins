@@ -33,7 +33,8 @@ namespace t28 {
 //   形の数が 0 なら、版 5 までと同じ（全部の三角形がそのままの位置）。頂点はそれぞれの形の座標で書く
 // 7: 最後に 置き場所ごとの要素 ID（int64。形の数が 0 なら無し）、光源ごとの要素 ID（int64）、ライブ同期の通し番号（uint32）
 //   ライブ同期の差分（.d＋通し番号 8 桁）: "T28D" | uint32 版（1）| uint32 通し番号 | uint32 消す要素の数 | int64 要素 ID… | このシーンの形式
-static const uint32_t kVersion = 7;
+// 8: 最後に マテリアルごとの「表示/グラフィックスの上書き」（印・色 RGB・不透明度）
+static const uint32_t kVersion = 8;
 
 namespace {
 class Reader {
@@ -200,6 +201,15 @@ bool loadScene(const std::string& path, Scene& scene, std::string& error, long o
             if (!r.read(l.element)) return fail("truncated light elements");
         if (!r.read(scene.syncSeq)) return fail("truncated sync number");
     }
+    if (version >= 8) {
+        for (Material& m : scene.materials) {
+            float v[4];
+            if (!r.read(m.overrideFlags) || !r.readFloats(v, 4)) return fail("truncated view overrides");
+            m.overrideFlags &= 3u;
+            m.overrideR = v[0]; m.overrideG = v[1]; m.overrideB = v[2];
+            m.overrideOpacity = std::max(0.0f, std::min(1.0f, v[3]));
+        }
+    }
     fclose(f);
     if (triCount == 0 && !allowEmpty) {
         error = "the model has no triangles";
@@ -230,7 +240,8 @@ void saveScene(const Scene& scene, std::vector<uint8_t>& out) {
     put(out, rl.groundColor);
     put(out, rl.cloudAmount);
     put(out, static_cast<uint32_t>(scene.materials.size()));
-    for (const Material& m : scene.materials) {
+    for (const Material& applied : scene.materials) {
+        const Material m = withoutViewOverride(applied);  // 上書きは最後にまとめて書く（読むときに当てる / 外すを選べるように）
         for (float v : {m.r, m.g, m.b, m.opacity, m.roughness, m.metallic, m.emissive, m.f0}) put(out, v);
         put(out, m.color.texture);
         for (float v : m.color.xform) put(out, v);
@@ -276,6 +287,50 @@ void saveScene(const Scene& scene, std::vector<uint8_t>& out) {
         for (const Instance& in : scene.instances) put(out, in.element);
     for (const Light& l : scene.lights) put(out, l.element);
     put(out, scene.syncSeq);
+    for (const Material& m : scene.materials) {
+        put(out, m.overrideFlags);
+        for (float v : {m.overrideR, m.overrideG, m.overrideB, m.overrideOpacity}) put(out, v);
+    }
+}
+
+Material withoutViewOverride(const Material& m) {
+    Material b = m;
+    if (b.overrideApplied) {
+        b.r = b.baseR; b.g = b.baseG; b.b = b.baseB;
+        b.opacity = b.baseOpacity;
+        b.color.texture = b.baseTexture;
+        b.overrideApplied = false;
+    }
+    return b;
+}
+
+bool Scene::hasViewOverrides() const {
+    for (const Material& m : materials)
+        if (m.overrideFlags != 0) return true;
+    return false;
+}
+
+bool Scene::setViewOverrides(bool on) {
+    bool changed = false;
+    for (Material& m : materials) {
+        if (m.overrideFlags == 0 || m.overrideApplied == on) continue;
+        if (on) {
+            m.baseR = m.r; m.baseG = m.g; m.baseB = m.b;
+            m.baseOpacity = m.opacity;
+            m.baseTexture = m.color.texture;
+            // 色: Revit の「塗り潰し」と同じく、画像の模様は使わずにその色で塗る（凹凸・つや・反射はそのまま）
+            if (m.overrideFlags & 1u) {
+                m.r = m.overrideR; m.g = m.overrideG; m.b = m.overrideB;
+                m.color.texture = -1;
+            }
+            if (m.overrideFlags & 2u) m.opacity = m.overrideOpacity;
+            m.overrideApplied = true;
+        } else {
+            m = withoutViewOverride(m);
+        }
+        changed = true;
+    }
+    return changed;
 }
 
 bool loadSceneDelta(const std::string& path, Scene& delta, std::vector<int64_t>& removed, uint32_t& seq, std::string& error) {
@@ -308,7 +363,9 @@ bool sameMaterial(const Material& a, const Material& b) {
     };
     return a.r == b.r && a.g == b.g && a.b == b.b && a.opacity == b.opacity && a.roughness == b.roughness &&
            a.metallic == b.metallic && a.emissive == b.emissive && a.f0 == b.f0 && sameMap(a.color, b.color) &&
-           sameMap(a.bump, b.bump) && a.bumpType == b.bumpType && a.bumpDepth == b.bumpDepth && a.name == b.name;
+           sameMap(a.bump, b.bump) && a.bumpType == b.bumpType && a.bumpDepth == b.bumpDepth && a.name == b.name &&
+           a.overrideFlags == b.overrideFlags && a.overrideR == b.overrideR && a.overrideG == b.overrideG &&
+           a.overrideB == b.overrideB && a.overrideOpacity == b.overrideOpacity && a.overrideApplied == b.overrideApplied;
 }
 uint64_t textureHash(const Texture& t) {
     uint64_t h = 1469598103934665603ull ^ (static_cast<uint64_t>(t.width) << 32 | t.height) ^ (t.linear ? 1 : 0);

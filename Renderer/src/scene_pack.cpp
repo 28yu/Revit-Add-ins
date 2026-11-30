@@ -17,7 +17,8 @@ namespace t28 {
 
 namespace {
 
-const uint32_t kPackVersion = 1;
+// 2: 最後に マテリアルごとの「表示/グラフィックスの上書き」（印・色 RGB・不透明度）
+const uint32_t kPackVersion = 2;
 const int kJpegQuality = 90;
 
 template <typename T>
@@ -130,7 +131,8 @@ void packScene(const Scene& scene, const Camera& camera, std::vector<uint8_t>& o
     put(raw, rl.cloudAmount);
 
     put(raw, static_cast<uint32_t>(scene.materials.size()));
-    for (const Material& m : scene.materials) {
+    for (const Material& applied : scene.materials) {
+        const Material m = withoutViewOverride(applied);  // 上書きは最後にまとめて書く
         for (float v : {m.r, m.g, m.b, m.opacity, m.roughness, m.metallic, m.emissive, m.f0}) put(raw, v);
         put(raw, m.color.texture);
         for (float v : m.color.xform) put(raw, v);
@@ -215,6 +217,12 @@ void packScene(const Scene& scene, const Camera& camera, std::vector<uint8_t>& o
         }
     }
 
+    // 版 2: マテリアルごとのビューの上書き
+    for (const Material& m : scene.materials) {
+        put(raw, m.overrideFlags);
+        for (float v : {m.overrideR, m.overrideG, m.overrideB, m.overrideOpacity}) put(raw, v);
+    }
+
     size_t packedSize = 0;
     void* packed = tdefl_compress_mem_to_heap(raw.data(), raw.size(), &packedSize, TDEFL_DEFAULT_MAX_PROBES);
     out.insert(out.end(), {'T', '2', '8', 'P'});
@@ -237,7 +245,7 @@ bool unpackScene(const uint8_t* data, size_t size, Scene& scene, std::string& er
     uint64_t rawSize = 0;
     memcpy(&version, data + 4, 4);
     memcpy(&rawSize, data + 8, 8);
-    if (version != kPackVersion || rawSize > (16ull << 30)) {
+    if (version < 1 || version > kPackVersion || rawSize > (16ull << 30)) {
         error = "unsupported packed scene";
         return false;
     }
@@ -381,6 +389,15 @@ bool unpackScene(const uint8_t* data, size_t size, Scene& scene, std::string& er
     for (Material& m : scene.materials) {
         if (m.color.texture >= static_cast<int32_t>(count)) m.color.texture = -1;
         if (m.bump.texture >= static_cast<int32_t>(count)) m.bump.texture = -1;
+    }
+    if (version >= 2) {
+        for (Material& m : scene.materials) {
+            float v[4];
+            if (!r.read(m.overrideFlags) || !r.bytes(v, sizeof(v))) return fail("truncated view overrides");
+            m.overrideFlags &= 3u;
+            m.overrideR = v[0]; m.overrideG = v[1]; m.overrideB = v[2];
+            m.overrideOpacity = std::max(0.0f, std::min(1.0f, v[3]));
+        }
     }
     if (nt == 0) return fail("the model has no triangles");
     return true;

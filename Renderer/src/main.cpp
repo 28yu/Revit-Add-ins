@@ -6,7 +6,7 @@
 //   Tools28Render --scene model.t28s --output out.png      画像だけ作って終わる
 //       [--width 1280 --height 720 --samples 256 --panorama]
 // 見た目: --background RRGGBB / --mono RRGGBB / --no-ground / --transparent / --time 時 /
-//         --lighting sun|artificial|both / --clouds 0〜1（画像だけ作るとき）
+//         --lighting sun|artificial|both / --clouds 0〜1 / --view-overrides（ビューの上書きを反映。画像だけ作るとき）
 // その他: --log ファイル / --gpu 番号 / --bounces 回数 / --exposure EV / --no-auto-exposure / --render-scale 倍率
 //         --software（RT コアを使わない予備の方式で描く。動作確認用）
 // 性能測定: --bench-scene small|large|huge（測定用の立体駐車場）/ --bench（画像だけ作るときに時間・メモリ・大きさを測る）/
@@ -105,6 +105,7 @@ static int run(int argc, char** argv) {
         // 見た目の確認用: --background RRGGBB（空・雲の代わりの背景色）/ --mono RRGGBB（物を全部この色に）
         else if (a == "--no-ground") opt.hideGround = true;
         else if (a == "--transparent") opt.transparent = true;
+        else if (a == "--view-overrides") opt.viewOverrides = true;
         else if (a == "--time") opt.timeHour = static_cast<float>(std::atof(next()));
         else if (a == "--lighting") opt.lighting = next();
         else if (a == "--clouds") opt.clouds = static_cast<float>(std::atof(next()));
@@ -193,6 +194,7 @@ static int run(int argc, char** argv) {
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(), opt.exportViewerPath.c_str(), error.c_str());
         return ok ? 0 : 1;
     }
+    if (!opt.outputPath.empty() && opt.viewOverrides) scene.setViewOverrides(true);  // ウィンドウでは「表示」の設定で決める
     return opt.outputPath.empty() ? runWindow(opt, scene) : runOffscreen(opt, scene);
 }
 

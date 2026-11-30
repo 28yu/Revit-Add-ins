@@ -29,6 +29,7 @@ struct Options {
     // 画像だけ作るときの見た目（動作確認用）: 0 = 使わない、それ以外は 0xFFBBGGRR
     uint32_t lookBackground = 0, lookMono = 0;
     bool hideGround = false, transparent = false;
+    bool viewOverrides = false;  // 3D ビューの「表示/グラフィックスの上書き」を当てる（画像だけ作るとき。--view-overrides）
     float timeHour = -1.0f;  // 時間帯（時。負なら Revit の太陽のまま）
     std::string lighting;    // 確認用: "sun" / "artificial" / "both"（レンダリング設定の照明を置き換える）
     float clouds = -1.0f;    // 確認用: 雲の量（負なら置き換えない）

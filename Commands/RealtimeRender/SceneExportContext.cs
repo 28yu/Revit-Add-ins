@@ -71,9 +71,16 @@ namespace Tools28.Commands.RealtimeRender
 
         // 見た目が変わりうる条件（ビューのフィルタ・要素ごとの上書き）
         private readonly View _view;
-        private readonly List<(ElementId id, ICollection<ElementId> categories, ElementFilter filter, ICollection<ElementId> selection)> _viewFilters =
-            new List<(ElementId, ICollection<ElementId>, ElementFilter, ICollection<ElementId>)>();
+        // ビューのフィルタ（上にあるほど優先。ビュー テンプレートがフィルタを決めているときはテンプレートの物）
+        private readonly List<(ElementId id, ICollection<ElementId> categories, ElementFilter filter, ICollection<ElementId> selection, OverrideGraphicSettings overrides)> _viewFilters =
+            new List<(ElementId, ICollection<ElementId>, ElementFilter, ICollection<ElementId>, OverrideGraphicSettings)>();
+        // カテゴリの上書きを読むビュー（ビュー テンプレートがモデル カテゴリを決めているときはテンプレート）
+        private readonly View _categorySource;
         private string _elementSignature = "";
+        // 今の要素に当たる「表示/グラフィックスの上書き」（色・透過。無ければ None）
+        private ViewOverride _viewOverride = ViewOverride.None;
+        private readonly Dictionary<long, OverrideGraphicSettings> _categoryOverrides = new Dictionary<long, OverrideGraphicSettings>();
+        private readonly Dictionary<long, bool> _solidFill = new Dictionary<long, bool>();
         private readonly Stack<ShapeBuilder> _shapes = new Stack<ShapeBuilder>();
         // 置き場所の外の形（壁・床など）。要素ごとに 1 つの形にする（ライブ同期で、要素ごとに入れ替えられるように）
         private ShapeBuilder _loose = NewLoose();
@@ -102,14 +109,19 @@ namespace Tools28.Commands.RealtimeRender
             _textures = new TextureLoader(doc.PathName, doc.Application.VersionNumber);
             if (view != null)
             {
+                _categorySource = TemplateFor(doc, view, BuiltInParameter.VIS_GRAPHICS_MODEL);
                 try
                 {
-                    foreach (ElementId fid in view.GetFilters())
+                    // 無効にしたフィルタ・表示をオフにしたフィルタ（その要素は書き出されない）は見ない
+                    View filterSource = TemplateFor(doc, view, BuiltInParameter.VIS_GRAPHICS_FILTERS);
+                    foreach (ElementId fid in filterSource.GetOrderedFilters())
                     {
+                        if (!filterSource.GetIsFilterEnabled(fid) || !filterSource.GetFilterVisibility(fid)) continue;
+                        OverrideGraphicSettings o = filterSource.GetFilterOverrides(fid);
                         if (doc.GetElement(fid) is ParameterFilterElement pf)
-                            _viewFilters.Add((fid, pf.GetCategories(), pf.GetElementFilter(), null));
+                            _viewFilters.Add((fid, pf.GetCategories(), pf.GetElementFilter(), null, o));
                         else if (doc.GetElement(fid) is SelectionFilterElement sf)
-                            _viewFilters.Add((fid, null, null, sf.GetElementIds()));
+                            _viewFilters.Add((fid, null, null, sf.GetElementIds(), o));
                     }
                 }
                 catch (Exception ex)
@@ -155,7 +167,8 @@ namespace Tools28.Commands.RealtimeRender
             }
             _currentElement = elementId;
             _phaseMaterial = PhaseMaterialOf(elementId);
-            _elementSignature = OverrideSignatureOf(elementId);
+            _viewOverride = ViewOverrideOf(elementId);
+            _elementSignature = OverrideSignatureOf(elementId) + _viewOverride.Key;
             // 書き出した要素（このモデルの物だけ。リンクの中の要素はリンク自体で見る）。ライブ同期で、削除された要素が
             // 描いていた物かどうかを調べるのに使う
             if (_documents.Count == 1) ElementIds.Add(elementId);
@@ -290,14 +303,8 @@ namespace Tools28.Commands.RealtimeRender
                 Color c = o.SurfaceForegroundPatternColor;
                 if (c != null && c.IsValid) sb.Append($"c{c.Red},{c.Green},{c.Blue}");
                 sb.Append('t').Append(o.Transparency).Append(o.Halftone ? "h" : "");
-                ElementId cat = e.Category?.Id;
                 foreach (var f in _viewFilters)
-                {
-                    bool passes = f.selection != null
-                        ? f.selection.Contains(elementId)
-                        : cat != null && f.categories.Contains(cat) && (f.filter == null || f.filter.PassesFilter(e));
-                    if (passes) sb.Append('|').Append(f.id);
-                }
+                    if (Passes(f.categories, f.filter, f.selection, e)) sb.Append('|').Append(f.id);
                 return sb.ToString();
             }
             catch (Exception)
@@ -455,6 +462,13 @@ namespace Tools28.Commands.RealtimeRender
 
         public void OnMaterial(MaterialNode node)
         {
+            UseMaterial(node);
+            // ビューの上書きがある要素は、上書きの色・透過を持たせた別のマテリアルにする（使うかは描画ウィンドウで切り替える）
+            if (_viewOverride.Flags != 0) _currentMaterial = WithViewOverride(_currentMaterial, _viewOverride);
+        }
+
+        private void UseMaterial(MaterialNode node)
+        {
             Document doc = _documents.Peek();
             if (_phaseMaterial != ElementId.InvalidElementId && doc.GetElement(_phaseMaterial) is Material phaseMaterial)
             {
@@ -479,6 +493,136 @@ namespace Tools28.Commands.RealtimeRender
 
             _currentMaterial = AddMaterial(key, name, r, g, b, node.Transparency, node.Smoothness,
                 () => node.HasOverriddenAppearance ? node.GetAppearanceOverride() : node.GetAppearance());
+        }
+
+        /// <summary>要素に当たる「表示/グラフィックスの上書き」の色・透過。</summary>
+        private struct ViewOverride
+        {
+            public uint Flags;          // 1 = 色、2 = 透過
+            public byte R, G, B;        // 色（sRGB）
+            public int Transparency;    // 0〜100
+            public static readonly ViewOverride None = new ViewOverride();
+            public string Key => Flags == 0 ? "" : $"|v{Flags}:{R},{G},{B}:{Transparency}";
+        }
+
+        /// <summary>
+        /// 3D ビューで、その設定をビュー テンプレートが決めていればテンプレートを、そうでなければビュー自身を返す。
+        /// </summary>
+        private static View TemplateFor(Document doc, View view, BuiltInParameter parameter)
+        {
+            try
+            {
+                if (view.ViewTemplateId == ElementId.InvalidElementId || !(doc.GetElement(view.ViewTemplateId) is View template)) return view;
+                var notControlled = template.GetNonControlledTemplateParameterIds();
+                return notControlled.Contains(new ElementId(parameter)) ? view : template;
+            }
+            catch (Exception)
+            {
+                return view;
+            }
+        }
+
+        private static bool Passes(ICollection<ElementId> categories, ElementFilter filter, ICollection<ElementId> selection, Element e)
+        {
+            if (selection != null) return selection.Contains(e.Id);
+            ElementId cat = e.Category?.Id;
+            return cat != null && categories.Contains(cat) && (filter == null || filter.PassesFilter(e));
+        }
+
+        /// <summary>
+        /// 要素の「表示/グラフィックスの上書き」。Revit と同じく 要素ごとの上書き → フィルタ（上にあるほど優先）→ カテゴリ の順に、
+        /// 項目（色・透過）ごとに最初に決まっている物を使う。色は「塗り潰し」のパターンの色（前景を優先、無ければ背景）。
+        /// このモデルの要素だけ（リンクの中の要素は対象外）。
+        /// </summary>
+        private ViewOverride ViewOverrideOf(ElementId elementId)
+        {
+            if (_view == null || _documents.Count != 1) return ViewOverride.None;
+            try
+            {
+                Document doc = _documents.Peek();
+                Element e = doc.GetElement(elementId);
+                if (e == null) return ViewOverride.None;
+                var list = new List<OverrideGraphicSettings> { _view.GetElementOverrides(elementId) };
+                foreach (var f in _viewFilters)
+                    if (Passes(f.categories, f.filter, f.selection, e)) list.Add(f.overrides);
+                OverrideGraphicSettings category = CategoryOverridesOf(e.Category);
+                if (category != null) list.Add(category);
+
+                var result = new ViewOverride();
+                foreach (OverrideGraphicSettings o in list)
+                {
+                    if ((result.Flags & 1) == 0 && SolidColorOf(doc, o) is Color c)
+                    {
+                        result.Flags |= 1;
+                        result.R = c.Red; result.G = c.Green; result.B = c.Blue;
+                    }
+                    if ((result.Flags & 2) == 0 && o.Transparency > 0)
+                    {
+                        result.Flags |= 2;
+                        result.Transparency = Math.Min(o.Transparency, 100);
+                    }
+                }
+                return result;
+            }
+            catch (Exception)
+            {
+                return ViewOverride.None;
+            }
+        }
+
+        private OverrideGraphicSettings CategoryOverridesOf(Category category)
+        {
+            if (category == null || _categorySource == null) return null;
+            long key = category.Id.LongValue();
+            if (!_categoryOverrides.TryGetValue(key, out OverrideGraphicSettings o))
+            {
+                try { o = _categorySource.GetCategoryOverrides(category.Id); }
+                catch (Exception) { o = null; }
+                _categoryOverrides[key] = o;
+            }
+            return o;
+        }
+
+        /// <summary>上書きの「サーフェス パターン」が塗り潰しなら、その色（前景を優先）。無ければ null。</summary>
+        private Color SolidColorOf(Document doc, OverrideGraphicSettings o)
+        {
+            if (o.IsSurfaceForegroundPatternVisible && IsSolidFill(doc, o.SurfaceForegroundPatternId) &&
+                o.SurfaceForegroundPatternColor is Color fg && fg.IsValid)
+                return fg;
+            if (o.IsSurfaceBackgroundPatternVisible && IsSolidFill(doc, o.SurfaceBackgroundPatternId) &&
+                o.SurfaceBackgroundPatternColor is Color bg && bg.IsValid)
+                return bg;
+            return null;
+        }
+
+        private bool IsSolidFill(Document doc, ElementId patternId)
+        {
+            if (patternId == null || patternId == ElementId.InvalidElementId) return false;
+            long key = patternId.LongValue();
+            if (!_solidFill.TryGetValue(key, out bool solid))
+            {
+                try { solid = (doc.GetElement(patternId) as FillPatternElement)?.GetFillPattern()?.IsSolidFill == true; }
+                catch (Exception) { solid = false; }
+                _solidFill[key] = solid;
+            }
+            return solid;
+        }
+
+        /// <summary>マテリアル baseIndex に、ビューの上書きの色・透過を持たせた写しを作る（同じ組み合わせは使い回す）。</summary>
+        private int WithViewOverride(int baseIndex, ViewOverride ov)
+        {
+            string key = $"view|{baseIndex}{ov.Key}";
+            if (_materialIndex.TryGetValue(key, out int index)) return index;
+            RenderMaterial m = Scene.Materials[baseIndex].Clone();
+            m.OverrideFlags = ov.Flags;
+            m.OverrideR = (float)SrgbToLinear(ov.R / 255.0);
+            m.OverrideG = (float)SrgbToLinear(ov.G / 255.0);
+            m.OverrideB = (float)SrgbToLinear(ov.B / 255.0);
+            m.OverrideOpacity = (ov.Flags & 2) != 0 ? (float)Clamp(1.0 - ov.Transparency / 100.0, 0, 1) : 1f;
+            index = Scene.Materials.Count;
+            Scene.Materials.Add(m);
+            _materialIndex[key] = index;
+            return index;
         }
 
         /// <summary>フェーズの上書きのマテリアルで描く（マテリアルの要素の色・外観から作る）。</summary>

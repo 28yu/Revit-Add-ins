@@ -164,8 +164,13 @@ namespace Tools28.Commands.RealtimeRender
         public float[] BumpXform = BitmapInfo.Identity;
         public int BumpType;           // 0 = 高さの画像, 1 = 法線の画像
         public float BumpDepth;        // 高さの画像: 白と黒の差（メートル）、法線の画像: 強さ
+        // 3D ビューの「表示/グラフィックスの上書き」（描画ウィンドウの「ビューの上書きを反映」で使うかを切り替える）
+        public uint OverrideFlags;     // 1 = 色（塗り潰しの色）、2 = 透過
+        public float OverrideR, OverrideG, OverrideB;  // 上書きの色（リニア）
+        public float OverrideOpacity = 1f;             // 上書きの不透明度（1 − 透過度）
         /// <summary>画像を使うか（使うときだけ面の上の位置 U, V を求める）。</summary>
         public bool UsesUv => ColorTexture >= 0 || BumpTexture >= 0;
+        public RenderMaterial Clone() => (RenderMaterial)MemberwiseClone();
     }
 
     /// <summary>テクスチャ画像。1 画素 4 バイト（R, G, B, A）。色の画像は sRGB、凹凸の画像はそのままの値（Linear）。</summary>

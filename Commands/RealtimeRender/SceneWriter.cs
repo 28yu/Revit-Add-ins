@@ -14,7 +14,8 @@ namespace Tools28.Commands.RealtimeRender
         // 5: その後ろに 3D ビューのレンダリング設定（照明・背景・地面の色・雲の量）を追加
         // 6: 最後に 形と置き場所（同じファミリの同じ形は 1 回だけ持ち、位置・向きだけを何度も書く）
         // 7: 最後に 置き場所・光源ごとの要素 ID と、ライブ同期の通し番号（変わった要素の分だけを送るため）
-        private const uint Version = 7;
+        // 8: 最後に マテリアルごとの「表示/グラフィックスの上書き」（印 1 = 色・2 = 透過、色 RGB（リニア）、不透明度）
+        private const uint Version = 8;
 
         public static void Write(string path, RenderScene scene)
         {
@@ -143,6 +144,16 @@ namespace Tools28.Commands.RealtimeRender
                     foreach (RenderInstance inst in scene.Instances) w.Write(inst.Element);
                 foreach (RenderLight l in scene.Lights) w.Write(l.Element);
                 w.Write(scene.SyncSeq);
+
+                // 版 8: マテリアルごとのビューの上書き（描画ウィンドウで使うかを切り替える）
+                foreach (RenderMaterial m in scene.Materials)
+                {
+                    w.Write(m.OverrideFlags);
+                    w.Write(m.OverrideR);
+                    w.Write(m.OverrideG);
+                    w.Write(m.OverrideB);
+                    w.Write(m.OverrideOpacity);
+                }
             }
         }
     }

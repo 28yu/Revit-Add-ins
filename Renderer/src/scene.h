@@ -37,7 +37,18 @@ struct Material {
     BumpType bumpType = BumpType::Height;
     float bumpDepth = 0.0f;              // 高さの画像の白と黒の差（メートル）。法線の画像では強さ（1 = そのまま）
     std::string name;
+    // 3D ビューの「表示/グラフィックスの上書き」（Revit 側で求めた物。「ビューの上書きを反映」で使うかを切り替える）
+    uint32_t overrideFlags = 0;            // 1 = 色、2 = 透過
+    float overrideR = 0, overrideG = 0, overrideB = 0;  // 上書きの色（リニア）
+    float overrideOpacity = 1.0f;
+    // 上書きを当てているか（Scene::setViewOverrides）。当てている間は、元の値を base* に持つ
+    bool overrideApplied = false;
+    float baseR = 0, baseG = 0, baseB = 0, baseOpacity = 1.0f;
+    int32_t baseTexture = -1;
 };
+
+// 上書きを当てる前のマテリアル（ファイルに書くときに使う）
+Material withoutViewOverride(const Material& m);
 
 // テクスチャ画像。1 画素 4 バイト。色の画像は sRGB、凹凸の画像はそのままの値（linear = true）
 struct Texture {
@@ -124,6 +135,11 @@ struct Scene {
     // 1 回しか使わない形（壁・床など）を 1 つずつ別に持つと、加速構造の数が増えて遅くなるため。
     // useLimit を大きくすると全部まとめる（インスタンス化しない。比較用）
     void mergeRarelyUsedMeshes(uint32_t useLimit = 1);
+
+    // 3D ビューの「表示/グラフィックスの上書き」を当てる / 外す。変わったら true（そのあと prepareScene し直すこと。
+    // 透過が変わるとガラスの並びが変わるため）
+    bool setViewOverrides(bool on);
+    bool hasViewOverrides() const;
 
     size_t triangleCount() const { return indices.size() / 3; }
     // 置き場所の分も数えた三角形の数（画面に描かれる数）

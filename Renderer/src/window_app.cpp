@@ -379,12 +379,48 @@ int runWindow(const Options& opt, Scene& scene) {
     }, opt.gpu, !opt.forceSoftware);
     if (opt.gpuMemoryMb > 0) ctx.deviceLocalBytes = static_cast<VkDeviceSize>(opt.gpuMemoryMb) << 20;  // 動作確認用
 
+    // --- 「表示」の設定（空・雲／背景色、単色表示／色）。前回の設定をログと同じフォルダの look.ini に残す ------
+    // （「ビューの上書きを反映」はシーンの準備の前に決める必要があるので、ここで読む）
+    LookState look;
+    std::string lookPath;
+    if (!opt.logPath.empty()) {
+        size_t slash = opt.logPath.find_last_of("/\\");
+        lookPath = (slash == std::string::npos ? std::string() : opt.logPath.substr(0, slash + 1)) + "look.ini";
+        if (FILE* f = openFile(lookPath, "r")) {
+            char line[128];
+            while (fgets(line, sizeof(line), f)) {
+                unsigned v = 0;
+                float hourValue = 0;
+                if (sscanf(line, "sky=%u", &v) == 1) look.sky = v != 0;
+                else if (sscanf(line, "background=%x", &v) == 1) look.background = v & 0xFFFFFF;
+                else if (sscanf(line, "mono=%u", &v) == 1) look.mono = v != 0;
+                else if (sscanf(line, "monoColor=%x", &v) == 1) look.monoColor = v & 0xFFFFFF;
+                else if (sscanf(line, "ground=%u", &v) == 1) look.ground = v != 0;
+                else if (sscanf(line, "transparentPng=%u", &v) == 1) look.transparentPng = v != 0;
+                else if (sscanf(line, "groundColor=%x", &v) == 1) look.groundColor = v & 0xFFFFFF;
+                else if (sscanf(line, "timeHour=%f", &hourValue) == 1) look.timeHour = hourValue;
+                else if (sscanf(line, "overrides=%u", &v) == 1) look.overrides = v != 0;
+            }
+            fclose(f);
+        }
+    }
+    auto saveLook = [&]() {
+        if (lookPath.empty()) return;
+        if (FILE* f = openFile(lookPath, "w")) {
+            fprintf(f, "sky=%d\nbackground=%06X\nground=%d\ngroundColor=%06X\nmono=%d\nmonoColor=%06X\ntransparentPng=%d\ntimeHour=%.2f\noverrides=%d\n",
+                    look.sky ? 1 : 0, look.background, look.ground ? 1 : 0, look.groundColor, look.mono ? 1 : 0, look.monoColor,
+                    look.transparentPng ? 1 : 0, look.timeHour, look.overrides ? 1 : 0);
+            fclose(f);
+        }
+    };
     Bvh bvh;
     // ライブ同期の差分を足すための元のシーン（prepareScene の前のもの。置き場所に要素の ID が付いている）。
     // 描くのは、これを写して prepareScene したもの（scene）
     Scene master;
     if (opt.liveSync && !opt.scenePath.empty()) master = scene;
     uint32_t syncSeq = scene.syncSeq;  // 受け取った変更の通し番号（全体の書き出し・差分ごとに 1 ずつ増える）
+    // 3D ビューの「表示/グラフィックスの上書き」（master には当てない。差分を足すときに元の値が要るため）
+    scene.setViewOverrides(look.overrides);
     uint32_t glassStart = prepareScene(scene, bvh, opt.instancing);
     // 止まっている間の仕上げ（Open Image Denoise。インストール先の oidn フォルダにあれば使う。ビューアの exe には無い）
     OidnDenoiser oidn;
@@ -567,39 +603,8 @@ int runWindow(const Options& opt, Scene& scene) {
         sceneStamp = stampOf(opt.scenePath);
     }
     double syncTimer = 0;
+    bool overridesPending = false;  // 「ビューの上書きを反映」を切り替えて、まだ当てていない
 
-    // --- 「表示」の設定（空・雲／背景色、単色表示／色）。前回の設定をログと同じフォルダの look.ini に残す ------
-    LookState look;
-    std::string lookPath;
-    if (!opt.logPath.empty()) {
-        size_t slash = opt.logPath.find_last_of("/\\");
-        lookPath = (slash == std::string::npos ? std::string() : opt.logPath.substr(0, slash + 1)) + "look.ini";
-        if (FILE* f = openFile(lookPath, "r")) {
-            char line[128];
-            while (fgets(line, sizeof(line), f)) {
-                unsigned v = 0;
-                float hourValue = 0;
-                if (sscanf(line, "sky=%u", &v) == 1) look.sky = v != 0;
-                else if (sscanf(line, "background=%x", &v) == 1) look.background = v & 0xFFFFFF;
-                else if (sscanf(line, "mono=%u", &v) == 1) look.mono = v != 0;
-                else if (sscanf(line, "monoColor=%x", &v) == 1) look.monoColor = v & 0xFFFFFF;
-                else if (sscanf(line, "ground=%u", &v) == 1) look.ground = v != 0;
-                else if (sscanf(line, "transparentPng=%u", &v) == 1) look.transparentPng = v != 0;
-                else if (sscanf(line, "groundColor=%x", &v) == 1) look.groundColor = v & 0xFFFFFF;
-                else if (sscanf(line, "timeHour=%f", &hourValue) == 1) look.timeHour = hourValue;
-            }
-            fclose(f);
-        }
-    }
-    auto saveLook = [&]() {
-        if (lookPath.empty()) return;
-        if (FILE* f = openFile(lookPath, "w")) {
-            fprintf(f, "sky=%d\nbackground=%06X\nground=%d\ngroundColor=%06X\nmono=%d\nmonoColor=%06X\ntransparentPng=%d\ntimeHour=%.2f\n",
-                    look.sky ? 1 : 0, look.background, look.ground ? 1 : 0, look.groundColor, look.mono ? 1 : 0, look.monoColor,
-                    look.transparentPng ? 1 : 0, look.timeHour);
-            fclose(f);
-        }
-    };
     // 3D ビューの「レンダリング設定」を最初の見た目にする（look.ini より優先。そのあとウィンドウで変えればそちらが優先）。
     // 時間帯も、開くたびに Revit の「太陽の設定」から始める
     auto applyRevitLook = [&](const RevitLook& rl) {
@@ -881,7 +886,11 @@ int runWindow(const Options& opt, Scene& scene) {
             else if (b == kLookTransparent) look.transparentPng = !look.transparentPng;
             else if (b == kLookSun) look.sun = !look.sun;
             else if (b == kLookLights) look.lights = !look.lights;
-            else if (b == kLookTimeReset) {
+            else if (b == kLookOverrides) {
+                look.overrides = !look.overrides;
+                overridesPending = true;  // 形を準備し直すので、書き出し中でないときに行う（下）
+                if (look.overrides && !scene.hasViewOverrides()) toast({tr("NoViewOverrides")}, 3.0);
+            } else if (b == kLookTimeReset) {
                 look.timeHour = -1;  // Revit の「太陽の設定」に戻す
                 applySun();
             } else {
@@ -894,9 +903,9 @@ int runWindow(const Options& opt, Scene& scene) {
                 }
                 last = std::chrono::steady_clock::now();  // 色を選ぶ画面で止まっていた時間は数えない
             }
-            logInfo("Look: sky=%d background=%06X ground=%d groundColor=%06X sun=%d lights=%d mono=%d color=%06X transparentPng=%d time=%.2f",
+            logInfo("Look: sky=%d background=%06X ground=%d groundColor=%06X sun=%d lights=%d mono=%d color=%06X transparentPng=%d time=%.2f overrides=%d",
                     look.sky ? 1 : 0, look.background, look.ground ? 1 : 0, look.groundColor, look.sun ? 1 : 0, look.lights ? 1 : 0,
-                    look.mono ? 1 : 0, look.monoColor, look.transparentPng ? 1 : 0, look.timeHour);
+                    look.mono ? 1 : 0, look.monoColor, look.transparentPng ? 1 : 0, look.timeHour, look.overrides ? 1 : 0);
             applyLook();
             saveLook();
             updateToolbar();
@@ -905,6 +914,19 @@ int runWindow(const Options& opt, Scene& scene) {
             nv.clickedButton = -1;
             startExport(b);
             last = std::chrono::steady_clock::now();  // 保存先を選ぶ画面で止まっていた時間は数えない
+        }
+
+        // 「ビューの上書きを反映」を切り替えた: マテリアルを入れ替えて形を準備し直す（透過が変わるとガラスの並びが変わるため）。
+        // 書き出し中（ビューアの書き出しはシーンを別のスレッドで読んでいる）は終わるまで待つ
+        if (overridesPending && !nv.exporting && viewerState == 0) {
+            overridesPending = false;
+            if (scene.setViewOverrides(look.overrides)) {
+                auto t0 = std::chrono::steady_clock::now();
+                glassStart = prepareScene(scene, bvh, opt.instancing);
+                renderer.reloadScene(scene, glassStart, bvh);
+                logInfo("View overrides %s (%.0f ms)", look.overrides ? "on" : "off",
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            }
         }
 
         // Revit からの変更を受け取る（書き出し中・同期を止めている間は受け取らない）
@@ -931,6 +953,7 @@ int runWindow(const Options& opt, Scene& scene) {
                     master = next;
                     syncSeq = next.syncSeq;
                     removeOldDeltas(opt.scenePath, syncSeq);
+                    next.setViewOverrides(look.overrides);
                     Bvh nextBvh;
                     uint32_t nextGlass = prepareScene(next, nextBvh, opt.instancing);
                     renderer.reloadScene(next, nextGlass, nextBvh);
@@ -982,6 +1005,7 @@ int runWindow(const Options& opt, Scene& scene) {
                     logInfo("Live sync: nothing left to draw");
                 } else {
                     Scene next = master;
+                    next.setViewOverrides(look.overrides);
                     Bvh nextBvh;
                     uint32_t nextGlass = prepareScene(next, nextBvh, opt.instancing);
                     renderer.reloadScene(next, nextGlass, nextBvh);
@@ -1034,7 +1058,7 @@ int runWindow(const Options& opt, Scene& scene) {
             static const char* lookTips[kLookCount] = {"TipLookSky",    "TipLookBackground",  "TipLookMono",
                                                        "TipLookMonoColor", "TipLookGround", "TipLookTransparent",
                                                        "TipLookGroundColor", "TipLookTimeReset", "TipLookTime",
-                                                       "TipLookSun", "TipLookLights"};
+                                                       "TipLookSun", "TipLookLights", "TipLookOverrides"};
             setStatus({tr(lookTips[nv.hoverButton - kLookIdBase])}, -1);
         } else if (nv.hoverButton >= 0) {
             setStatus({tr(tipKeys[nv.hoverButton])}, -1);
