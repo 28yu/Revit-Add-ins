@@ -213,6 +213,7 @@ Tools28Render --scene model.t28s --output out.png       画像を作って終わ
         --motion-test フレーム数 / --motion-reference フレーム数（動いている間の残像の確認。DEVLOG 参照）
         --bench-scene small|large|huge（測定用のモデル）/ --bench（時間・メモリ・大きさを測る）/ --bench-frames 回数 /
         --save-scene 保存先.t28s（シーンファイルを保存する）
+        --view-overrides（3D ビューの「表示/グラフィックスの上書き」の色・透過を反映する。画像だけ作るとき。ウィンドウでは「表示」の設定で切り替える）
 ```
 
 ## アイコン
