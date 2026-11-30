@@ -206,6 +206,35 @@ struct Primary {
     float background;  // 1 = 空・雲の代わりの背景色が見えている（仕上げで背景色に置き換える）
 };
 
+// 半透明の面を「描く／通り抜ける」の選び方に使う値（0〜1）。ばらばらの乱数ではなく、画素ごとにずらした値をフレームごとに
+// 黄金比ずつ進める（どの画素でも数フレームで不透明度どおりの割合になり、隣の画素とも交互になるので、ざらつきがすぐ消える）
+float gLayerU = 0.0;
+
+// 半透明の面（ビューの上書きの透過。Material.tex.w = 1）の向こうに見えている物を、ノイズ除去で使う「最初に見えている面」にするために調べる。
+// 面の色を描くか通り抜けるかを確率で選んでも、ノイズ除去に渡す面が毎回同じになるようにする（動いたときに向こうの景色がにじまない）。
+// 向こうが空・ガラス・鏡なら false（そのときは半透明の面そのものを使う）
+bool primaryBehind(vec3 origin, vec3 dir, float coneWidth, out vec3 pos, out vec3 normal, out vec3 albedo, out float t) {
+    Hit b = traceClosest(origin, dir);
+    if (!b.found || b.glass) return false;
+    vec3 gn;
+    vec2 uv;
+    float uvPerMeter;
+    surfaceAt(b, dir, pos, normal, gn, uv, uvPerMeter);
+    Material m = materials[triMaterials[b.tri]];
+    if (isMirror(m)) return false;
+    bool mono = monochrome() && m.params.z <= 0.0;
+    albedo = mono ? monoColor() : m.color.rgb;
+    if (m.tex.x >= 0 && !mono) {
+        float slant = max(abs(dot(dir, gn)), 0.2);
+        float footprintM = (coneWidth + b.t * pc.misc.w) / slant * uvPerMeter;
+        vec2 uvC = mapUv(m.colorMap0, m.colorMap1, uv);
+        albedo *= sampleTextureLod(m.tex.x, uvC, textureLod(m.tex.x, footprintM * mapScale(m.colorMap0, m.colorMap1)), true).rgb;
+    }
+    albedo = m.params.y > 0.5 && !mono ? vec3(1.0) : max(albedo, vec3(0.02));
+    t = b.t;
+    return true;
+}
+
 vec3 radiance(vec3 origin, vec3 dir, out Primary primary) {
     primary.hit = false;
     primary.pos = origin + dir * 1e5;
@@ -268,6 +297,10 @@ vec3 radiance(vec3 origin, vec3 dir, out Primary primary) {
         surfaceAt(h, dir, pos, n, gn, uv, uvPerMeter);
         coneWidth += h.t * coneSpread;
         Material m = materials[triMaterials[h.tri]];
+        // 半透明の面（ビューの上書きの透過）: Revit と同じく「面の色 × 不透明度 ＋ 向こうの物 × 透過度」になるように、
+        // 不透明度の確率で普通の面として描き、それ以外は色を付けずに通り抜ける（下）。色・凹凸は普通の面と同じに扱う
+        bool translucent = h.glass && m.tex.w == 1;
+        if (translucent) h.glass = false;
         // 単色: ガラスと照明器具（自己発光）以外は、選んだ色・つや消しにする
         bool mono = monochrome() && !h.glass && m.params.z <= 0.0;
         vec3 albedo = mono ? monoColor() : m.color.rgb;
@@ -281,6 +314,32 @@ vec3 radiance(vec3 origin, vec3 dir, out Primary primary) {
         if (m.tex.y >= 0 && !h.glass) {
             vec3 nb = bumpNormal(m, h, n, uv, footprintM);
             if (dot(nb, gn) > 0.05) n = nb;  // 裏を向くほど傾いたときは使わない
+        }
+        if (translucent) {
+            if (!primary.hit && !viaMirror) {
+                // ノイズ除去に渡す面は、描くか通り抜けるかに関係なく同じにする（向こうの物。向こうが空などなら、この面）
+                vec3 bp, bn, ba;
+                float bt;
+                primary.hit = true;
+                if (primaryBehind(pos + dir * 0.001, dir, coneWidth, bp, bn, ba, bt)) {
+                    primary.dist = travelled + h.t + bt;
+                    primary.pos = bp;
+                    primary.normal = bn;
+                    primary.albedo = ba;
+                } else {
+                    primary.dist = travelled + h.t;
+                    primary.pos = pos;
+                    primary.normal = n;
+                    primary.albedo = vec3(1.0);
+                }
+            }
+            float u = gLayerU;
+            gLayerU = fract(gLayerU + 0.6180339887);  // 奥にもう 1 枚あるときは別の値にする
+            if (u >= m.color.a) {
+                travelled += h.t;
+                origin = pos + dir * 0.001;
+                continue;
+            }
         }
         if (!primary.hit && !h.glass) {
             if (isMirror(m) && !viaMirror) {
@@ -508,6 +567,9 @@ void main() {
         // ピクセル内の位置を毎回少しずらして、ぎざぎざを消す（止まって最初の 1 回だけは中心）
         vec2 jitter = (pc.frame.y == 0u && s == 0u) ? vec2(0.5) : vec2(rand(), rand());
         vec3 dir = cameraRay((vec2(pixel) + jitter) / vec2(size));
+        // 画素ごとのずらし（interleaved gradient noise）＋ 何回目か × 黄金比
+        gLayerU = fract(fract(52.9829189 * fract(0.06711056 * float(pixel.x) + 0.00583715 * float(pixel.y))) +
+                        float(pc.frame.x * spp + s) * 0.6180339887);
 
         Primary pr;
         vec3 c = radiance(pc.camPos.xyz, dir, pr);

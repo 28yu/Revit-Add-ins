@@ -28,7 +28,7 @@ layout(set = 0, binding = 5, std430) readonly buffer TriMaterials { uint triMate
 struct Material {
     vec4 color;      // rgb = 色（リニア）、a = 不透明度
     vec4 params;     // x = 粗さ, y = 金属らしさ, z = 自己発光の強さ, w = 正面から見たときの反射率
-    ivec4 tex;       // x = 色の画像の番号, y = 凹凸の画像の番号（-1 = 無し）, z = 凹凸の種類（0 = 高さ, 1 = 法線）
+    ivec4 tex;       // x = 色の画像の番号, y = 凹凸の画像の番号（-1 = 無し）, z = 凹凸の種類（0 = 高さ, 1 = 法線）, w = 1: 半透明の面（ビューの上書きの透過）
     vec4 colorMap0;  // 色の画像の貼り方: 画像の横 = dot(xyz, (u, v, 1))、w = 凹凸の深さ
     vec4 colorMap1;  //                   画像の縦 = dot(xyz, (u, v, 1))
     vec4 bumpMap0;   // 凹凸の画像の貼り方

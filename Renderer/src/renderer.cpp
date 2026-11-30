@@ -112,7 +112,7 @@ struct ExposureData {
 struct GpuMaterial {
     float color[4];
     float params[4];     // 粗さ, 金属, 発光, 反射率
-    int32_t tex[4];      // 色の画像の番号, 凹凸の画像の番号（-1 = 無し）, 凹凸の種類（0 = 高さ, 1 = 法線）, 未使用
+    int32_t tex[4];      // 色の画像の番号, 凹凸の画像の番号（-1 = 無し）, 凹凸の種類（0 = 高さ, 1 = 法線）, 1 = 半透明の面
     float colorMap[2][4];  // 色の画像の貼り方（[0] = xform[0..2] と 凹凸の深さ, [1] = xform[3..5]）
     float bumpMap[2][4];   // 凹凸の画像の貼り方
 };
@@ -506,7 +506,9 @@ void Renderer::uploadScene(const Scene& scene, uint32_t glassStart, const Bvh& b
     for (const Material& m : scene.materials)
         mats.push_back({{m.r, m.g, m.b, m.opacity},
                         {m.roughness, m.metallic, m.emissive, m.f0},
-                        {m.color.texture, m.bump.texture, static_cast<int32_t>(m.bumpType), 0},
+                        // w = 1: 半透明の面（ビューの上書きの透過。ガラスではなく「面の色 × 不透明度」で描く）
+                        {m.color.texture, m.bump.texture, static_cast<int32_t>(m.bumpType),
+                         m.overrideApplied && (m.overrideFlags & 2u) ? 1 : 0},
                         {{m.color.xform[0], m.color.xform[1], m.color.xform[2], m.bumpDepth},
                          {m.color.xform[3], m.color.xform[4], m.color.xform[5], 0}},
                         {{m.bump.xform[0], m.bump.xform[1], m.bump.xform[2], 0},
