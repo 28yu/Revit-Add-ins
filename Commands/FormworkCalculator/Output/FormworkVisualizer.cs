@@ -528,6 +528,19 @@ namespace Tools28.Commands.FormworkCalculator.Output
                         }
                     }
 
+                    // マスの曲面は平面の押し出しで薄板を作れないため、面を三角形に分割した
+                    // 薄い三角柱の集まりを 1 つの DirectShape にまとめて表示する。
+                    List<Solid> curvedBundle = null;
+                    if (partSolids == null && er.Category == CategoryGroup.Mass
+                        && !(fi.Face is PlanarFace))
+                    {
+                        curvedBundle = CreateCurvedFacePrisms(fi);
+                        if (curvedBundle != null && curvedBundle.Count > 0)
+                            partSolids = new List<Solid> { curvedBundle[0] };
+                        else
+                            curvedBundle = null;
+                    }
+
                     if (partSolids == null)
                     {
                         Solid thin = CreateThinSolidFromFace(fi);
@@ -566,7 +579,10 @@ namespace Tools28.Commands.FormworkCalculator.Output
                             var ds = DirectShape.CreateElement(doc, catOst);
                             ds.ApplicationId = "Tools28";
                             ds.ApplicationDataId = "Formwork";
-                            ds.SetShape(new GeometryObject[] { solid });
+                            if (curvedBundle != null)
+                                ds.SetShape(curvedBundle.Cast<GeometryObject>().ToList());
+                            else
+                                ds.SetShape(new GeometryObject[] { solid });
 
                             if (typeId != null && typeId != ElementId.InvalidElementId)
                             {
@@ -2628,6 +2644,82 @@ namespace Tools28.Commands.FormworkCalculator.Output
                 if (p.IsSolidFill) return fp.Id;
             }
             return ElementId.InvalidElementId;
+        }
+
+        /// <summary>
+        /// 曲面を三角形に分割し、三角形ごとに面の外側へ薄く押し出した三角柱を作る。
+        /// 1 つの DirectShape にまとめて表示するため、ソリッドのリストを返す。
+        /// </summary>
+        private static List<Solid> CreateCurvedFacePrisms(FaceClassifier.FaceInfo fi)
+        {
+            var result = new List<Solid>();
+            if (fi?.Face == null) return result;
+            const double thickness = 0.05;      // 約 15mm (平面の薄板と同じ)
+            const int maxTriangles = 3000;
+            try
+            {
+                Mesh mesh = fi.Face.Triangulate();
+                if (mesh == null) return result;
+                if (mesh.NumTriangles > maxTriangles)
+                {
+                    try
+                    {
+                        var coarse = fi.Face.Triangulate(0.0);
+                        if (coarse != null && coarse.NumTriangles > 0) mesh = coarse;
+                    }
+                    catch { }
+                }
+
+                double minEdge = 0.0026; // Revit の短い線分の許容値 (≈0.8mm) 程度
+                int failed = 0;
+                for (int i = 0; i < mesh.NumTriangles; i++)
+                {
+                    MeshTriangle tri = mesh.get_Triangle(i);
+                    XYZ a = tri.get_Vertex(0), b = tri.get_Vertex(1), c = tri.get_Vertex(2);
+                    if (a.DistanceTo(b) < minEdge || b.DistanceTo(c) < minEdge
+                        || c.DistanceTo(a) < minEdge) continue;
+
+                    XYZ n = (b - a).CrossProduct(c - a);
+                    if (n.GetLength() < 1e-9) continue;
+                    n = n.Normalize();
+
+                    // 面の外向き法線と向きをそろえる (型枠はコンクリートの外側に表示する)
+                    XYZ centroid = (a + b + c) / 3.0;
+                    try
+                    {
+                        IntersectionResult pr = fi.Face.Project(centroid);
+                        if (pr != null)
+                        {
+                            XYZ fn = fi.Face.ComputeNormal(pr.UVPoint);
+                            if (fn != null && fn.DotProduct(n) < 0) n = n.Negate();
+                        }
+                    }
+                    catch { }
+
+                    try
+                    {
+                        var loop = CurveLoop.Create(new List<Curve>
+                        {
+                            Line.CreateBound(a, b),
+                            Line.CreateBound(b, c),
+                            Line.CreateBound(c, a),
+                        });
+                        Solid prism = GeometryCreationUtilities.CreateExtrusionGeometry(
+                            new List<CurveLoop> { loop }, n, thickness);
+                        if (prism != null && prism.Volume > 1e-9) result.Add(prism);
+                    }
+                    catch { failed++; }
+                }
+
+                FormworkDebugLog.Log(
+                    $"    [CurvedPrisms] area={fi.Area:F4} triangles={mesh.NumTriangles} " +
+                    $"prisms={result.Count} failed={failed}");
+            }
+            catch (Exception ex)
+            {
+                FormworkDebugLog.Log($"    [CurvedPrisms] EX area={fi?.Area:F4} ex={ex.Message}");
+            }
+            return result;
         }
 
         private static Solid CreateThinSolidFromFace(FaceClassifier.FaceInfo fi)
