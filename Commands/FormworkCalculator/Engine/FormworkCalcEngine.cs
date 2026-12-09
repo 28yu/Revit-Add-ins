@@ -1300,6 +1300,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
         {
             var elem = src.Element;
             double formwork = 0, dedTop = 0, dedBottom = 0, dedContact = 0, inclined = 0;
+            double curved = 0; // うち R (曲面) の型枠
 
             foreach (var fi in ctx.Faces)
             {
@@ -1328,6 +1329,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                             }
 
                             formwork += fi.EffectiveAreaM2;
+                            if (fi.Face != null && !(fi.Face is PlanarFace))
+                                curved += fi.EffectiveAreaM2;
                             // 部分接触分も控除面積として集計に加える
                             double partialDed = Math.Max(0, fi.Area - effectiveFeetSq);
                             dedContact += FeetSqToM2(partialDed);
@@ -1379,6 +1382,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     ? NormalizeParamValue(ElementCollector.GetParameterString(elem, _settings.FormworkTypeParameterName))
                     : string.Empty,
                 FormworkArea = formwork,
+                CurvedFormworkArea = Math.Min(curved, formwork),
                 DeductedTopArea = dedTop,
                 DeductedBottomArea = dedBottom,
                 DeductedContactArea = dedContact,
@@ -1642,6 +1646,11 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 c.FormworkArea += er.FormworkArea;
                 c.DeductedArea += er.DeductedTopArea + er.DeductedBottomArea + er.DeductedContactArea;
                 c.ElementCount++;
+                if (er.CurvedFormworkArea > 1e-9)
+                {
+                    c.CurvedFormworkArea += er.CurvedFormworkArea;
+                    c.CurvedElementCount++;
+                }
 
                 if (!string.IsNullOrEmpty(er.Zone))
                 {

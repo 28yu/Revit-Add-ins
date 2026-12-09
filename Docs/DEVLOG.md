@@ -1186,7 +1186,9 @@ git pull origin main
 ### 断面的な R と平面的な R の区別（2026-12-09）
 - `FormworkCalcEngine.IsPlanCurvedFace(face)`: 面の UV を 7×7 格子で調べ、`IsInside` の点の法線 Z 成分が全部 0.02 以下なら「平面的な R」（円弧壁・円柱側面）。1 点でも上下に傾けば「断面的な R」（ハンチ・ドーム・面取り）
 - 断面的な R は常に `DeductedTop` に降格。平面的な R だけがオプション `IncludeCurvedFaces` に従う（柱は従来どおり対象外）
-- 集計表で分けるため、曲面の型枠は部位パラメータ（`ParamCategory`）の値に `FormworkVisualizer.CurvedPartSuffix`（`(R)`）を付ける。集計表は部位でグループ化しているので「壁」「壁(R)」が別の行になる。フィルタの色分け（区分 `ParamGroupKey`）は変えていない
+- 集計表で分けるため、曲面の型枠は部位パラメータ（`ParamCategory`）の値に `FormworkVisualizer.CurvedPartSuffix`（`(R)`）を付ける。集計表は部位でグループ化しているので「壁」「壁(R)」が別の行になる。フィルタの色分けも分ける: R 型枠の区分 `ParamGroupKey` を「壁(R)」にし、元の色を 55% の明るさにした色のフィルタ「型枠_壁(R)」を作る（R 型枠がある区分だけ）
+- 面積は `ElementResult.CurvedFormworkArea`（非平面の FormworkRequired 面の EffectiveAreaM2 の合計）と `CategoryResult.CurvedFormworkArea/CurvedElementCount`。Excel の部位別は「壁」の行を R を除いた面積にし、「壁(R)」の行を足す（合計は変わらない）
+- 既存の解析ビューを再利用する（更新モード）ときは、既存フィルタは触らず、ビューに無いフィルタ（新しく増えた R など）だけ `ApplyColorFilters(..., onlyMissing: true)` で追加する
 
 ## FormworkCalculator 開発知見
 

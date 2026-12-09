@@ -99,7 +99,9 @@ namespace Tools28.Commands.FormworkCalculator.Output
             double totalInclined = results.Sum(x => x.InclinedFaceArea);
 
             r++;
+            double totalCurved = results.Sum(x => x.ElementResults?.Sum(e => e.CurvedFormworkArea) ?? 0);
             ws.Cell(r++, 1).Value = "型枠面積（合計）"; ws.Cell(r - 1, 2).Value = Round(totalFormwork);
+            ws.Cell(r++, 1).Value = "　うち R型枠（曲面）"; ws.Cell(r - 1, 2).Value = Round(totalCurved);
             ws.Cell(r++, 1).Value = "控除面積（合計）"; ws.Cell(r - 1, 2).Value = Round(totalDeducted);
             ws.Cell(r++, 1).Value = "傾斜面（計算対象外）"; ws.Cell(r - 1, 2).Value = Round(totalInclined);
 
@@ -161,17 +163,28 @@ namespace Tools28.Commands.FormworkCalculator.Output
                     cur.ElementCount += c.ElementCount;
                     cur.FormworkArea += c.FormworkArea;
                     cur.DeductedArea += c.DeductedArea;
+                    cur.CurvedFormworkArea += c.CurvedFormworkArea;
+                    cur.CurvedElementCount += c.CurvedElementCount;
                 }
             }
 
             int r = 2;
             foreach (var c in agg.Values.OrderBy(x => x.Category))
             {
+                // R (曲面) の型枠は「壁(R)」のように別の行に分ける (集計表と同じ表記)
                 ws.Cell(r, 1).Value = CategoryLabel(c.Category);
                 ws.Cell(r, 2).Value = c.ElementCount;
-                ws.Cell(r, 3).Value = Round(c.FormworkArea);
+                ws.Cell(r, 3).Value = Round(c.FormworkArea - c.CurvedFormworkArea);
                 ws.Cell(r, 4).Value = Round(c.DeductedArea);
                 r++;
+                if (c.CurvedFormworkArea > 1e-9)
+                {
+                    ws.Cell(r, 1).Value = CategoryLabel(c.Category) + FormworkVisualizer.CurvedPartSuffix;
+                    ws.Cell(r, 2).Value = c.CurvedElementCount;
+                    ws.Cell(r, 3).Value = Round(c.CurvedFormworkArea);
+                    ws.Cell(r, 4).Value = 0;
+                    r++;
+                }
             }
             // 合計行
             ws.Cell(r, 1).Value = "合計";
@@ -282,6 +295,7 @@ namespace Tools28.Commands.FormworkCalculator.Output
             ws.Cell(1, col++).Value = "工区";
             ws.Cell(1, col++).Value = "型枠種別";
             ws.Cell(1, col++).Value = "型枠面積 (㎡)";
+            ws.Cell(1, col++).Value = "うちR型枠 (㎡)";
             ws.Cell(1, col++).Value = "天端控除";
             ws.Cell(1, col++).Value = "底面控除";
             ws.Cell(1, col++).Value = "接触控除";
@@ -304,6 +318,7 @@ namespace Tools28.Commands.FormworkCalculator.Output
                     ws.Cell(r, c++).Value = er.Zone;
                     ws.Cell(r, c++).Value = er.FormworkType;
                     ws.Cell(r, c++).Value = Round(er.FormworkArea);
+                    ws.Cell(r, c++).Value = Round(er.CurvedFormworkArea);
                     ws.Cell(r, c++).Value = Round(er.DeductedTopArea);
                     ws.Cell(r, c++).Value = Round(er.DeductedBottomArea);
                     ws.Cell(r, c++).Value = Round(er.DeductedContactArea);

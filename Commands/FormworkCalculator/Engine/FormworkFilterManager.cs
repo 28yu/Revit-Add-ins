@@ -19,7 +19,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
         internal static void ApplyColorFilters(
             Document doc,
             View3D view,
-            Dictionary<string, (byte R, byte G, byte B)> keyColors)
+            Dictionary<string, (byte R, byte G, byte B)> keyColors,
+            bool onlyMissing = false)
         {
             var catIds = new List<ElementId>
             {
@@ -41,8 +42,25 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             Engine.FormworkDebugLog.Log(
                 $"  [Filter] paramElemId={paramElemId.IntValue()} (28Tools_Formwork_区分)");
 
-            // 既存の型枠_* フィルタをビューから外して再作成
-            RemoveExistingFiltersFromView(doc, view);
+            // 既存の型枠_* フィルタをビューから外して再作成。
+            // onlyMissing のときは既存フィルタ (ユーザーが調整した色等) を残し、ビューに無いものだけ追加する
+            var appliedNames = new HashSet<string>();
+            if (onlyMissing)
+            {
+                try
+                {
+                    foreach (var fid in view.GetFilters())
+                    {
+                        var f = doc.GetElement(fid) as ParameterFilterElement;
+                        if (f != null) appliedNames.Add(f.Name);
+                    }
+                }
+                catch { }
+            }
+            else
+            {
+                RemoveExistingFiltersFromView(doc, view);
+            }
 
             foreach (var kv in keyColors)
             {
@@ -50,6 +68,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 var (r, g, b) = kv.Value;
 
                 string filterName = FilterPrefix + ReplaceInvalidChars(key);
+                if (onlyMissing && appliedNames.Contains(filterName)) continue;
 
                 ParameterFilterElement filter = FindFilterByName(doc, filterName);
                 // 既存フィルタが旧カテゴリ (OST_GenericModel) を対象としていたら作り直す:

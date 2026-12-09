@@ -39,6 +39,9 @@ namespace Tools28.Commands.FormworkCalculator.Models
         public string Zone { get; set; } = string.Empty;
         public string FormworkType { get; set; } = string.Empty;
         public double FormworkArea { get; set; }
+
+        /// <summary>FormworkArea のうち R (曲面) の型枠の面積 (㎡)。集計表・Excel・色分けで分けて扱う。</summary>
+        public double CurvedFormworkArea { get; set; }
         public double DeductedTopArea { get; set; }
         public double DeductedBottomArea { get; set; }
         public double DeductedContactArea { get; set; }
@@ -71,6 +74,12 @@ namespace Tools28.Commands.FormworkCalculator.Models
         public double FormworkArea { get; set; }
         public double DeductedArea { get; set; }
         public int ElementCount { get; set; }
+
+        /// <summary>FormworkArea のうち R (曲面) の型枠の面積 (㎡)。</summary>
+        public double CurvedFormworkArea { get; set; }
+
+        /// <summary>R (曲面) の型枠を持つ要素の数。</summary>
+        public int CurvedElementCount { get; set; }
     }
 
     public class ZoneResult

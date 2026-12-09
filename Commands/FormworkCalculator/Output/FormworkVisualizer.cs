@@ -350,6 +350,18 @@ namespace Tools28.Commands.FormworkCalculator.Output
             // 分類キーに基づく色割当
             var keyAssignment = AssignColors(result, settings);
 
+            // R (曲面) の型枠は同じ部位でも色を分ける: 「壁」→「壁(R)」に、元の色を暗くした色を割り当てる。
+            // R の型枠がある区分だけ追加する (使わないフィルタを増やさないため)。
+            foreach (var er in result.ElementResults)
+            {
+                if (er.CurvedFormworkArea <= 1e-9) continue;
+                string baseKey = GetKey(er, settings);
+                string rKey = baseKey + CurvedPartSuffix;
+                if (keyAssignment.ContainsKey(rKey)) continue;
+                if (keyAssignment.TryGetValue(baseKey, out var baseColor))
+                    keyAssignment[rKey] = CurvedColor(baseColor);
+            }
+
             // 控除面表示時は「控除面」キーを追加（単色グレー）
             if (settings.ShowDeductedFaces)
                 keyAssignment["控除面"] = (180, 180, 180);
@@ -644,7 +656,10 @@ namespace Tools28.Commands.FormworkCalculator.Output
                                         : 1.0;
                                     areaM2 = fi.EffectiveAreaM2 * areaScale * pieceShare;
                                 }
-                                string filterKey = IsDeducted(fi.FaceType) ? "控除面" : key;
+                                bool isCurvedFace = fi.Face != null && !(fi.Face is PlanarFace);
+                                string filterKey = IsDeducted(fi.FaceType) ? "控除面"
+                                    : (isCurvedFace && keyAssignment.ContainsKey(key + CurvedPartSuffix)
+                                        ? key + CurvedPartSuffix : key);
                                 string srcDisplay = er.SourceName == ElementSourceRegistry.HostSourceName
                                     ? hostDisplayName : er.SourceName;
                                 // R (曲面) の型枠は集計表で別の行に分けるため、部位名の後ろに印を付ける
@@ -828,7 +843,13 @@ namespace Tools28.Commands.FormworkCalculator.Output
             }
             else
             {
-                FormworkDebugLog.Log("  [Visual] update mode: skip ApplyColorFilters (preserve existing filter settings)");
+                // 既存フィルタ (ユーザーが調整した色等) は保持し、R 型枠など新しく増えた区分のフィルタだけ追加する
+                FormworkDebugLog.Log("  [Visual] update mode: add missing filters only (preserve existing filter settings)");
+                try
+                {
+                    FormworkFilterManager.ApplyColorFilters(doc, view, keyAssignment, onlyMissing: true);
+                }
+                catch { }
             }
 
             // ソースビューのフィルタ設定を分析ビューに追加する。
@@ -2760,8 +2781,14 @@ namespace Tools28.Commands.FormworkCalculator.Output
         /// 曲面を三角形に分割し、三角形ごとに面の外側へ薄く押し出した三角柱を作る。
         /// 1 つの DirectShape にまとめて表示するため、ソリッドのリストを返す。
         /// </summary>
-        /// <summary>R (曲面) の型枠の部位名に付ける印。例: 「壁」→「壁(R)」。</summary>
+        /// <summary>R (曲面) の型枠の部位名・区分に付ける印。例: 「壁」→「壁(R)」。</summary>
         internal const string CurvedPartSuffix = "(R)";
+
+        /// <summary>R 型枠の色: 元の色を 55% の明るさにした色 (同じ部位だと分かりつつ区別できる)。</summary>
+        private static (byte R, byte G, byte B) CurvedColor((byte R, byte G, byte B) c)
+        {
+            return ((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));
+        }
 
         private static List<Solid> CreateCurvedFacePrisms(FaceClassifier.FaceInfo fi)
         {
