@@ -120,7 +120,14 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     if (r != null && r.Volume > MinSolidVolume)
                         acc = r;
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    // 結合に失敗したソリッドは集計から外れる。マスの複数フォームなど
+                    // 1 要素に複数ソリッドがある場合に起こり得るため、原因調査用に記録する。
+                    if (FormworkDebugLog.Enabled)
+                        FormworkDebugLog.Log(
+                            $"  [UnionFail] solid vol={s.Volume:F4} dropped: {ex.GetType().Name}: {ex.Message}");
+                }
             }
             return acc;
         }
