@@ -1150,6 +1150,25 @@ git pull origin main
 
 ---
 
+## FormworkCalculator: マス対応と R部分（曲面）の算出切替（2026-12-09） {#FormworkMass}
+
+- **マスを集計対象に追加**（`CategoryGroup.Mass` / `OST_Mass`）。天端・底面（上下向きの水平面）は型枠不要。
+  マスに入れ子で組み込んだ一般モデル（アダプティブ等）の面は、面の少し内側の点がその一般モデルの
+  ソリッド内にあれば接触控除（`FormworkCalcEngine.ApplyMassRules`）
+- **入れ子の一般モデルの判定**: `GeometryInstance.Symbol` は **Revit 2024 で廃止**。2024 以降は
+  `doc.GetElement(gi.GetSymbolGeometryId().SymbolId)` を使う（`#if REVIT2021 || REVIT2022 || REVIT2023` で書き分け）
+- **ソリッド結合の失敗**: 以前は失敗したソリッドを黙って捨てていた。`SolidUnionProcessor.UnionKeepAll` で
+  別ソリッドとして残し、同じ要素のほかのソリッドに埋もれた面は接触控除（`ClassifyFacesKeepAll`）
+- **R部分（曲面）**: `FormworkSettings.IncludeCurvedFaces`（ダイアログのチェック、既定 ON）。OFF のときだけ
+  柱以外の曲面を除外。曲面の解析3Dビュー表示は、面を三角形分割して薄い三角柱の集まりを 1 つの DirectShape にする
+  （`FormworkVisualizer.CreateCurvedFacePrisms`。柱は従来の表示処理のまま）
+
+### ⚠ compile-check が dotnet 無しで「OK」と表示していた
+`scripts/compile-check/run.sh` は dotnet が無いと何もコンパイルせず、エラー行が無いので全版「OK」と出していた。
+このため Revit 2024 以降でしか出ないエラー（上の `Symbol` 廃止）を見逃して AutoBuild が失敗した。
+スクリプトを修正し、dotnet が無いときは止まり、ビルドの終了コードが失敗なら失敗と出すようにした。
+**「OK」が出ても、`/tmp/tools28-compile-check/out<版>/Tools28.dll` ができているかで実際にコンパイルされたか確かめられる。**
+
 ## FormworkCalculator 開発知見
 
 ### ワークセット可視性の落とし穴（2026-05-21）
