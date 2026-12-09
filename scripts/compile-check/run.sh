@@ -13,6 +13,11 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="${COMPILE_CHECK_DIR:-/tmp/tools28-compile-check}"
 VERSIONS=("$@"); [ ${#VERSIONS[@]} -eq 0 ] && VERSIONS=(2021 2022 2023 2024 2025 2026)
 
+# dotnet が無いと何もコンパイルされず「OK」と出てしまうため、先に確かめる
+if ! command -v dotnet >/dev/null 2>&1; then
+  echo "dotnet が見つかりません。apt-get install -y dotnet-sdk-8.0 で入れてから再実行してください"; exit 2
+fi
+
 rm -rf "$WORK/gen"; mkdir -p "$WORK/gen"
 while IFS= read -r x; do
   python3 -I "$REPO/scripts/compile-check/gen_xaml_stub.py" "$x" "$WORK/gen/$(echo "${x#$REPO/}" | tr '/' '_').g.cs"
@@ -55,8 +60,10 @@ PY
 
 status=0
 for v in "${VERSIONS[@]}"; do
-  out=$(cd "$WORK" && dotnet build -nologo -v q -p:RevitVersion="$v" -o "out$v" 2>&1)
+  out=$(cd "$WORK" && dotnet build -nologo -v q -p:RevitVersion="$v" -o "out$v" 2>&1); rc=$?
   errs=$(echo "$out" | grep -E ' error ' | sed "s#$REPO/##; s#\[.*##" | sort -u)
+  # エラー行が拾えなくてもビルド自体が失敗していれば失敗扱いにする
+  if [ -z "$errs" ] && [ $rc -ne 0 ]; then errs=$(echo "$out" | tail -20); fi
   if [ -n "$errs" ]; then echo "Revit $v: 失敗"; echo "$errs" | head -30; status=1; else echo "Revit $v: OK"; fi
 done
 exit $status

@@ -140,7 +140,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 }
                 else if (obj is GeometryInstance gi)
                 {
-                    bool childIsGm = insideGenericModel || IsGenericModelInstance(gi);
+                    bool childIsGm = insideGenericModel || IsGenericModelInstance(doc, gi);
                     GeometryElement inst = null;
                     try { inst = gi.GetInstanceGeometry(); } catch { }
                     if (inst != null)
@@ -149,11 +149,17 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             }
         }
 
-        private static bool IsGenericModelInstance(GeometryInstance gi)
+        private static bool IsGenericModelInstance(Document doc, GeometryInstance gi)
         {
             try
             {
-                Category cat = gi.GetSymbol()?.Category;
+#if REVIT2021 || REVIT2022 || REVIT2023
+                Category cat = gi.Symbol?.Category;
+#else
+                // Revit 2024 以降は GeometryInstance.Symbol が廃止されたため、
+                // シンボルの ID から要素を取り出してカテゴリを見る
+                Category cat = doc?.GetElement(gi.GetSymbolGeometryId().SymbolId)?.Category;
+#endif
                 return IsGenericModelCategory(cat);
             }
             catch { return false; }
