@@ -476,6 +476,58 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             return Math.Min(dx, dy);
         }
 
+        /// <summary>
+        /// マス固有の面判定。
+        ///   1) 下向き水平面 (底面) はすべて型枠不要 (地盤・下部躯体に載る前提)
+        ///   2) マスに入れ子で組み込まれた一般モデル (アダプティブ等) が作る面は型枠不要
+        ///      (面中心から少し内側の点が一般モデルのソリッド内にあれば、その面は一般モデルの面)
+        /// </summary>
+        private static void ApplyMassRules(
+            Element elem, Transform xform, List<FaceClassifier.FaceInfo> faces)
+        {
+            if (faces == null || faces.Count == 0) return;
+
+            int bottom = 0;
+            foreach (var f in faces)
+            {
+                if (f?.Normal == null) continue;
+                if (f.Normal.Z < -0.99 && f.FaceType == FaceType.FormworkRequired)
+                {
+                    f.FaceType = FaceType.DeductedBottom;
+                    bottom++;
+                }
+            }
+
+            List<Solid> gmSolids;
+            try { gmSolids = SolidUnionProcessor.GetNestedGenericModelSolids(elem, xform); }
+            catch { gmSolids = new List<Solid>(); }
+
+            int gmFaces = 0;
+            if (gmSolids.Count > 0)
+            {
+                const double inwardOffsetFeet = 0.0164; // ≈ 5mm
+                const double insideTolFeet = 0.005;     // ≈ 1.5mm
+                foreach (var f in faces)
+                {
+                    if (f?.Normal == null || f.Face == null) continue;
+                    if (f.FaceType != FaceType.FormworkRequired) continue;
+                    XYZ center = BuriedFaceDetector.TryGetFaceCenter(f.Face);
+                    if (center == null) continue;
+                    XYZ pIn = center - f.Normal.Multiply(inwardOffsetFeet);
+                    if (BuriedFaceDetector.IsPointInsideAnySolid(pIn, gmSolids, insideTolFeet))
+                    {
+                        f.FaceType = FaceType.DeductedContact;
+                        gmFaces++;
+                    }
+                }
+            }
+
+            if (FormworkDebugLog.Enabled)
+                FormworkDebugLog.Log(
+                    $"  [MassRules] E{elem.Id.IntValue()} bottomDeducted={bottom} " +
+                    $"nestedGenericModelSolids={gmSolids.Count} gmFacesDeducted={gmFaces}");
+        }
+
         private static string CategoryShort(CategoryGroup cg)
         {
             switch (cg)
@@ -758,7 +810,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             // マスも床・壁と同じく天端（上向き水平面）は打設時に開放されるため型枠不要
             bool isMass = ElementCollector.ToCategoryGroup(elem) == CategoryGroup.Mass;
 
-            if (!isFoundation)
+            // 基礎とマスは底面を型枠不要のまま残す
+            if (!isFoundation && !isMass)
             {
                 foreach (var fi in faceInfos)
                 {
@@ -782,6 +835,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     }
                 }
             }
+
+            if (isMass) ApplyMassRules(elem, src.Transform, faceInfos);
 
             // 床(スラブ)のボイド/開口の内部縦面は、以前は「打設されない空間」として
             // 型枠不要扱いにしていたが、これは誤り。ボイドや貫通開口を区切るためには
@@ -1289,7 +1344,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 // マスも床・壁と同じく天端（上向き水平面）は打設時に開放されるため型枠不要
                 bool isMass = ElementCollector.ToCategoryGroup(elem) == CategoryGroup.Mass;
 
-                if (!isFoundation)
+                // 基礎とマスは底面を型枠不要のまま残す
+                if (!isFoundation && !isMass)
                 {
                     foreach (var f in faces)
                     {
@@ -1310,6 +1366,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                         }
                     }
                 }
+
+                if (isMass) ApplyMassRules(elem, xform, faces);
 
                 // 壁の斜めの天端も控除 (BuildElementResult と同じロジック)
                 if (isWall && settings.SlopedWallTopWidthThresholdMm > 0)

@@ -366,7 +366,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             return false;
         }
 
-        private static XYZ TryGetFaceCenter(Face f)
+        internal static XYZ TryGetFaceCenter(Face f)
         {
             try
             {
@@ -385,7 +385,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 && p.Z >= bb.Min.Z - margin && p.Z <= bb.Max.Z + margin;
         }
 
-        private static bool IsPointInsideAnySolid(XYZ p, List<Solid> solids, double tol)
+        internal static bool IsPointInsideAnySolid(XYZ p, List<Solid> solids, double tol)
         {
             foreach (var s in solids)
             {

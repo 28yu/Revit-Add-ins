@@ -84,6 +84,103 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             return result;
         }
 
+        /// <summary>
+        /// マス要素の形状のうち、入れ子にした一般モデル (アダプティブ コンポーネント等) が
+        /// 作っているソリッドだけを取り出す。マスのフォームを成形するために置かれた
+        /// 一般モデルの面は型枠不要とするため、面の判定に使う。
+        /// 一般モデルかどうかは、入れ子インスタンスのタイプのカテゴリ、または
+        /// ソリッドの線種 (GraphicsStyle) のカテゴリで判定する。
+        /// </summary>
+        internal static List<Solid> GetNestedGenericModelSolids(Element elem, Transform transform)
+        {
+            var result = new List<Solid>();
+            if (elem == null) return result;
+            Document doc = elem.Document;
+
+            Options opt = new Options
+            {
+                ComputeReferences = false,
+                IncludeNonVisibleObjects = false,
+                DetailLevel = ViewDetailLevel.Fine,
+            };
+            GeometryElement geom;
+            try { geom = elem.get_Geometry(opt); }
+            catch { geom = null; }
+            if (geom == null) return result;
+
+            CollectGenericModelSolidsRecursive(doc, geom, false, result);
+
+            if (transform != null && !transform.IsIdentity)
+            {
+                var transformed = new List<Solid>();
+                foreach (var s in result)
+                {
+                    try
+                    {
+                        var ts = SolidUtils.CreateTransformed(s, transform);
+                        if (ts != null && ts.Volume > MinSolidVolume) transformed.Add(ts);
+                    }
+                    catch { }
+                }
+                result = transformed;
+            }
+            return result;
+        }
+
+        private static void CollectGenericModelSolidsRecursive(
+            Document doc, GeometryElement geom, bool insideGenericModel, List<Solid> output)
+        {
+            foreach (GeometryObject obj in geom)
+            {
+                if (obj is Solid s)
+                {
+                    if (s.Volume <= MinSolidVolume) continue;
+                    if (insideGenericModel || IsGenericModelStyle(doc, s.GraphicsStyleId))
+                        output.Add(s);
+                }
+                else if (obj is GeometryInstance gi)
+                {
+                    bool childIsGm = insideGenericModel || IsGenericModelInstance(gi);
+                    GeometryElement inst = null;
+                    try { inst = gi.GetInstanceGeometry(); } catch { }
+                    if (inst != null)
+                        CollectGenericModelSolidsRecursive(doc, inst, childIsGm, output);
+                }
+            }
+        }
+
+        private static bool IsGenericModelInstance(GeometryInstance gi)
+        {
+            try
+            {
+                Category cat = gi.GetSymbol()?.Category;
+                return IsGenericModelCategory(cat);
+            }
+            catch { return false; }
+        }
+
+        private static bool IsGenericModelStyle(Document doc, ElementId styleId)
+        {
+            if (doc == null || styleId == null || styleId == ElementId.InvalidElementId) return false;
+            try
+            {
+                var gs = doc.GetElement(styleId) as GraphicsStyle;
+                return IsGenericModelCategory(gs?.GraphicsStyleCategory);
+            }
+            catch { return false; }
+        }
+
+        private static bool IsGenericModelCategory(Category cat)
+        {
+            // サブカテゴリの場合は親カテゴリで判定する
+            while (cat != null)
+            {
+                if (cat.Id.IntValue() == (int)BuiltInCategory.OST_GenericModel) return true;
+                cat = cat.Parent;
+            }
+            return false;
+        }
+
         private static void CollectSolidsRecursive(GeometryElement geom, List<Solid> output)
         {
             foreach (GeometryObject obj in geom)
