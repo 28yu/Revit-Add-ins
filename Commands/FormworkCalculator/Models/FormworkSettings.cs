@@ -61,6 +61,11 @@ namespace Tools28.Commands.FormworkCalculator.Models
         // 型枠不要 (天端扱い) として控除する。0 以下にすると無効。
         public double SlopedWallTopWidthThresholdMm { get; set; } = 30.0;
 
+        // R部分 (曲面: 円形開口の内面・曲面壁・マスの曲面など) も型枠を算出するか。
+        // false の場合は柱以外の曲面を型枠不要として除外する (柱はラウンド型枠で施工できるため常に算出)。
+        // ダイアログのチェックで実行ごとに選ぶ。
+        public bool IncludeCurvedFaces { get; set; } = true;
+
         public List<string> IncludedCategories { get; set; } = new List<string>
         {
             "StructuralColumns",

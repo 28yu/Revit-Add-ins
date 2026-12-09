@@ -528,10 +528,11 @@ namespace Tools28.Commands.FormworkCalculator.Output
                         }
                     }
 
-                    // マスの曲面は平面の押し出しで薄板を作れないため、面を三角形に分割した
+                    // 曲面 (R部分) は平面の押し出しで薄板を作れないため、面を三角形に分割した
                     // 薄い三角柱の集まりを 1 つの DirectShape にまとめて表示する。
+                    // 柱は従来の表示処理のまま (変更しない)。
                     List<Solid> curvedBundle = null;
-                    if (partSolids == null && er.Category == CategoryGroup.Mass
+                    if (partSolids == null && er.Category != CategoryGroup.Column
                         && !(fi.Face is PlanarFace))
                     {
                         curvedBundle = CreateCurvedFacePrisms(fi);

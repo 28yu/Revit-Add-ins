@@ -554,6 +554,8 @@ namespace Tools28.Localization
             { "Formwork.Option.Header", "オプション" },
             { "Formwork.Option.ShowDeducted", "控除面も表示する" },
             { "Formwork.Option.IncludeLinks", "リンクモデルも対象に含める" },
+            { "Formwork.Option.IncludeCurved", "R部分（曲面）も型枠を算出する" },
+            { "Formwork.Option.IncludeCurved.Tip", "円形開口の内面・曲面の壁・マスの曲面なども型枠として数えます。外すと、柱以外の曲面は型枠不要として除外します（柱の曲面は常に算出）。" },
             { "Formwork.NeedZoneParam", "工区別集計を有効にする場合は、工区パラメータ名を入力してください。" },
             { "Formwork.NeedTypeParam", "型枠種別集計を有効にする場合は、型枠種別パラメータ名を入力してください。" },
             { "Formwork.SaveExcelTitle", "型枠数量集計 - Excel 保存先" },

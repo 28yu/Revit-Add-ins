@@ -555,6 +555,8 @@ namespace Tools28.Localization
             { "Formwork.Option.Header", "Options" },
             { "Formwork.Option.ShowDeducted", "Show deducted faces" },
             { "Formwork.Option.IncludeLinks", "Include linked models" },
+            { "Formwork.Option.IncludeCurved", "Calculate formwork for curved (R) faces" },
+            { "Formwork.Option.IncludeCurved.Tip", "Curved faces such as circular opening sides, curved walls and curved mass faces are counted as formwork. When unchecked, curved faces other than columns are excluded (curved column faces are always calculated)." },
             { "Formwork.NeedZoneParam", "Please enter the zone parameter name to enable grouping by zone." },
             { "Formwork.NeedTypeParam", "Please enter the formwork-type parameter name to enable grouping by type." },
             { "Formwork.SaveExcelTitle", "Formwork Quantity - Excel Save Location" },

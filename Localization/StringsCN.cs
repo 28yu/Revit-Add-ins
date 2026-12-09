@@ -554,6 +554,8 @@ namespace Tools28.Localization
             { "Formwork.Option.Header", "选项" },
             { "Formwork.Option.ShowDeducted", "同时显示扣除面" },
             { "Formwork.Option.IncludeLinks", "包括链接模型" },
+            { "Formwork.Option.IncludeCurved", "曲面（R部分）也计算模板" },
+            { "Formwork.Option.IncludeCurved.Tip", "圆形洞口内侧、曲面墙、体量曲面等也计入模板。取消勾选时，除柱以外的曲面将作为无需模板排除（柱的曲面始终计算）。" },
             { "Formwork.NeedZoneParam", "要按施工区分组时，请输入施工区参数名称。" },
             { "Formwork.NeedTypeParam", "要按模板种类分组时，请输入模板种类参数名称。" },
             { "Formwork.SaveExcelTitle", "模板数量 - Excel 保存位置" },

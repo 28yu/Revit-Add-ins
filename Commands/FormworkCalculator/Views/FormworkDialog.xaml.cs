@@ -77,6 +77,8 @@ namespace Tools28.Commands.FormworkCalculator.Views
 
             grpOption.Header = Loc.S("Formwork.Option.Header");
             txtShowDeducted.Text = Loc.S("Formwork.Option.ShowDeducted");
+            txtIncludeCurved.Text = Loc.S("Formwork.Option.IncludeCurved");
+            ChkIncludeCurved.ToolTip = Loc.S("Formwork.Option.IncludeCurved.Tip");
             txtIncludeLinks.Text = Loc.S("Formwork.Option.IncludeLinks");
 
             btnOK.Content = Loc.S("Common.Execute");
@@ -139,6 +141,7 @@ namespace Tools28.Commands.FormworkCalculator.Views
             }
 
             ChkShowDeducted.IsChecked = s.ShowDeductedFaces;
+            ChkIncludeCurved.IsChecked = s.IncludeCurvedFaces;
             ChkIncludeLinks.IsChecked = s.IncludeLinkedModels;
         }
 
@@ -165,6 +168,7 @@ namespace Tools28.Commands.FormworkCalculator.Views
                 Create3DView = ChkCreate3DView.IsChecked == true,
                 CreateSheet = ChkCreateSheet.IsChecked == true,
                 ShowDeductedFaces = ChkShowDeducted.IsChecked == true,
+                IncludeCurvedFaces = ChkIncludeCurved.IsChecked == true,
                 IncludeLinkedModels = false,
             };
 

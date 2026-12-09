@@ -676,6 +676,7 @@ namespace Tools28.Commands.FormworkCalculator
                 ExcludeSteelStairs = src.ExcludeSteelStairs,
                 ExcludeLgsWalls = src.ExcludeLgsWalls,
                 SlopedWallTopWidthThresholdMm = src.SlopedWallTopWidthThresholdMm,
+                IncludeCurvedFaces = src.IncludeCurvedFaces,
                 IncludedCategories = src.IncludedCategories,
                 ExcelOutputPath = src.ExcelOutputPath,
             };

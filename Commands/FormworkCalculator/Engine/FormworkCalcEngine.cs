@@ -894,8 +894,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             var catGroupForCurve = ElementCollector.ToCategoryGroup(elem);
             if (catGroupForCurve != CategoryGroup.Column)
             {
-                // マスは自由な形を意図して作るため、曲面も型枠を算出する (除外しない)
-                if (catGroupForCurve != CategoryGroup.Mass)
+                // R部分 (曲面) を算出するかはダイアログのチェックで選ぶ。OFF のときだけ曲面を除外する
+                if (_settings?.IncludeCurvedFaces != true)
                     ExcludeCurvedFormworkFaces(elem, faceInfos);
                 // 直径 ≤300mm の小さな穴 (例: 配管スリーブ) は型枠に穴をあけず
                 // そのまま塞いで施工する。穴分の面積を fi.Area に加算する。
@@ -1443,8 +1443,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 var catGroupForCurve = ElementCollector.ToCategoryGroup(elem);
                 if (catGroupForCurve != CategoryGroup.Column)
                 {
-                    // マスは自由な形を意図して作るため、曲面も型枠を算出する (除外しない)
-                    if (catGroupForCurve != CategoryGroup.Mass)
+                    // R部分 (曲面) を算出するかはダイアログのチェックで選ぶ。OFF のときだけ曲面を除外する
+                    if (settings?.IncludeCurvedFaces != true)
                         ExcludeCurvedFormworkFaces(elem, faces);
                     // 小さな穴塞ぎ (ClassifyElementFaces と同じロジック)
                     FillSmallHolesInFormworkFaces(elem, faces);
