@@ -1190,6 +1190,12 @@ git pull origin main
 - 面積は `ElementResult.CurvedFormworkArea`（非平面の FormworkRequired 面の EffectiveAreaM2 の合計）と `CategoryResult.CurvedFormworkArea/CurvedElementCount`。Excel の部位別は「壁」の行を R を除いた面積にし、「壁(R)」の行を足す（合計は変わらない）
 - 既存の解析ビューを再利用する（更新モード）ときは、既存フィルタは触らず、ビューに無いフィルタ（新しく増えた R など）だけ `ApplyColorFilters(..., onlyMissing: true)` で追加する
 
+### マスの型枠が一部できない不具合（2026-12-09）
+- 原因: `BuriedFaceDetector.IsPointInsideConvexSolid`（点がソリッドの中か）が**曲面を無視して平面だけで判定**していた。「上下だけ平ら・側面は曲面」のソリッド（マスのフォーム、アダプティブの一般モデル）では、上下の面の間の高さにある点がすべて「中」になり、離れた面まで「埋もれている」として控除されていた。R の範囲・直線の範囲の両方で型枠が抜ける
+- 修正: 曲面を 1 枚でも持つソリッドは高速判定をやめ、レイキャスト（光線が面を何回横切るか）で判定する
+- 平面的な R の判定のしきい値を法線 Z 0.02 → 0.087（5°）に緩めた。ロフトのマス曲面は鉛直でも法線がわずかにぶれるため
+- ログ: 控除された面ごとに `[Buried]` / `[MassRules]` / `[KeepAll]` / `[CurvedFaceExclude]` に面の種類・中心座標（mm）を出す。抜けた場所の座標でログを検索すれば理由がわかる
+
 ## FormworkCalculator 開発知見
 
 ### ワークセット可視性の落とし穴（2026-05-21）

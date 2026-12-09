@@ -115,7 +115,9 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                                     $"  [Buried] E{ctxA.ElementId} face[{fi}] " +
                                     $"n=({face.Normal.X:F2},{face.Normal.Y:F2},{face.Normal.Z:F2}) " +
                                     $"area={face.Area:F3}ft² → DeductedContact " +
-                                    $"(inside E{ctxB.ElementId}/{ctxB.CategoryName})");
+                                    $"(inside E{ctxB.ElementId}/{ctxB.CategoryName}) " +
+                                    $"kind={face.Face.GetType().Name} " +
+                                    $"centerMm=({pCenter.X * 304.8:F0},{pCenter.Y * 304.8:F0},{pCenter.Z * 304.8:F0})");
                             }
                             break;
                         }
@@ -139,7 +141,9 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                                         $"  [Buried] E{ctxA.ElementId} face[{fi}] " +
                                         $"n=({face.Normal.X:F2},{face.Normal.Y:F2},{face.Normal.Z:F2}) " +
                                         $"area={face.Area:F3}ft² → DeductedContact " +
-                                        $"(inside GenericModel E{gm.ElementId})");
+                                        $"(inside GenericModel E{gm.ElementId}) " +
+                                        $"kind={face.Face.GetType().Name} " +
+                                        $"centerMm=({pCenter.X * 304.8:F0},{pCenter.Y * 304.8:F0},{pCenter.Z * 304.8:F0})");
                                 }
                                 break;
                             }
@@ -404,13 +408,18 @@ namespace Tools28.Commands.FormworkCalculator.Engine
         /// 凸ソリッド前提の内包判定。ソリッドの全平面状の面について
         /// p が「面の外向き側」に出ていないことを確認する。
         /// 平面状の面が 1 枚も無いソリッド (純粋曲面ソリッド) は判定不能として false。
+        ///
+        /// ⚠ 曲面を 1 枚でも含むソリッドも判定不能として false (レイキャストに任せる)。
+        /// 曲面を無視して平面だけで判定すると、例えば「上下だけ平らで側面が曲面」のソリッドでは
+        /// 上下の面の間の高さにある点がすべて「内部」と誤判定される。マスのフォームや
+        /// アダプティブの一般モデルでこれが起き、離れた面の型枠まで控除されていた (2026-12-09)。
         /// </summary>
         private static bool IsPointInsideConvexSolid(XYZ p, Solid s, double tol)
         {
             bool anyPlanar = false;
             foreach (Face f in s.Faces)
             {
-                if (!(f is PlanarFace pf)) continue;
+                if (!(f is PlanarFace pf)) return false;
                 anyPlanar = true;
                 XYZ outwardN = pf.FaceNormal;
                 if (outwardN == null) continue;

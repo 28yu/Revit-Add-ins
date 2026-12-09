@@ -518,6 +518,10 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     {
                         f.FaceType = FaceType.DeductedContact;
                         gmFaces++;
+                        if (FormworkDebugLog.Enabled)
+                            FormworkDebugLog.Log(
+                                $"    [MassRules] E{elem.Id.IntValue()} face→DeductedContact (組込み一般モデル) " +
+                                $"{DescribeFace(f)}");
                     }
                 }
             }
@@ -526,6 +530,16 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 FormworkDebugLog.Log(
                     $"  [MassRules] E{elem.Id.IntValue()} bottomDeducted={bottom} " +
                     $"nestedGenericModelSolids={gmSolids.Count} gmFacesDeducted={gmFaces}");
+        }
+
+        /// <summary>ログ用: 面の種類・面積・法線・中心 (mm) を 1 行で表す。</summary>
+        private static string DescribeFace(FaceClassifier.FaceInfo f)
+        {
+            if (f == null) return "";
+            XYZ c = BuriedFaceDetector.TryGetFaceCenter(f.Face);
+            string cs = c == null ? "?" : $"({c.X * 304.8:F0},{c.Y * 304.8:F0},{c.Z * 304.8:F0})";
+            string n = f.Normal == null ? "?" : $"({f.Normal.X:F2},{f.Normal.Y:F2},{f.Normal.Z:F2})";
+            return $"kind={f.Face?.GetType().Name} area={FeetSqToM2(f.Area):F3}m² n={n} centerMm={cs}";
         }
 
         /// <summary>
@@ -560,6 +574,10 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     {
                         f.FaceType = FaceType.DeductedContact;
                         overlapped++;
+                        if (FormworkDebugLog.Enabled)
+                            FormworkDebugLog.Log(
+                                $"    [KeepAll] E{elem.Id.IntValue()} solid[{i}] face→DeductedContact (結合できなかった別ソリッドに重なる) " +
+                                $"{DescribeFace(f)}");
                     }
                 }
                 all.AddRange(faces);
@@ -1060,6 +1078,10 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 // 平面的な R (法線がどこでも水平 = 平面図で見て曲がっている面) は
                 // オプション ON のとき残す。断面的な R (法線が上下に傾く面) は常に除外。
                 if (keepPlanCurves && IsPlanCurvedFace(fi.Face)) continue;
+                if (FormworkDebugLog.Enabled)
+                    FormworkDebugLog.Log(
+                        $"    [CurvedFaceExclude] E{elem.Id.IntValue()} " +
+                        $"{(keepPlanCurves ? "断面的なR" : "R(オプションOFF)")} {DescribeFace(fi)}");
 
                 // それ以外の Face (CylindricalFace, ConicalFace, RevolvedFace,
                 // HermiteFace, RuledFace 等) は曲面とみなし型枠不要に降格する。
@@ -1102,7 +1124,9 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                         XYZ nrm = face.ComputeNormal(uv);
                         if (nrm == null || nrm.GetLength() < 1e-9) continue;
                         tested++;
-                        if (Math.Abs(nrm.Normalize().Z) > 0.02) return false;
+                        // 5° (sin≈0.087) までの傾きは平面的な R とみなす。ロフトで作ったマスの
+                        // 曲面は鉛直でも法線がわずかに上下へぶれるため、厳しすぎると誤って除外される
+                        if (Math.Abs(nrm.Normalize().Z) > 0.087) return false;
                     }
                 }
                 return tested > 0;
