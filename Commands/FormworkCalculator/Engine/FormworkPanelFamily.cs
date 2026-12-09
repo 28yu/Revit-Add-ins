@@ -39,6 +39,19 @@ namespace Tools28.Commands.FormworkCalculator.Engine
         private const double InitialSize = 3.2808399; // 1m
 
         /// <summary>
+        /// 直近のファミリ作成で失敗した理由 (成功・作成不要なら空)。完了メッセージに出す。
+        /// </summary>
+        internal static string LastFailure { get; private set; } = string.Empty;
+
+        /// <summary>失敗の理由を記録し、ログにも出す。戻り値は常に false (return Fail(...) で使う)。</summary>
+        private static bool Fail(string reason)
+        {
+            if (string.IsNullOrEmpty(LastFailure)) LastFailure = reason;
+            FormworkDebugLog.Log($"  [PanelFamily] FAIL: {reason}");
+            return false;
+        }
+
+        /// <summary>
         /// 未読込のパネルファミリの .rfa を作って保存する。トランザクションの外で呼ぶこと。
         /// 戻り値: 読み込みが必要な .rfa のパス (既に読み込み済みなら空)。
         /// </summary>
@@ -46,6 +59,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             Document doc, Autodesk.Revit.ApplicationServices.Application app)
         {
             var paths = new List<string>();
+            LastFailure = string.Empty;
             if (doc == null || doc.IsFamilyDocument) return paths;
 
             string template = null;
@@ -59,7 +73,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     template = FamilyBuilder.FindGenericModelTemplate(app);
                     if (template == null)
                     {
-                        FormworkDebugLog.Log("  [PanelFamily] 一般モデルのテンプレートが見つからない → DirectShape のみで作成");
+                        Fail("family template (Generic Model .rft) not found");
                         return paths;
                     }
                 }
@@ -80,10 +94,12 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     Family fam;
                     bool ok = doc.LoadFamily(path, new OverwriteLoadOptions(), out fam);
                     FormworkDebugLog.Log($"  [PanelFamily] load '{Path.GetFileName(path)}' ok={ok}");
+                    if (!ok && FindFamily(doc, Path.GetFileNameWithoutExtension(path)) == null)
+                        Fail($"could not load '{Path.GetFileName(path)}'");
                 }
                 catch (Exception ex)
                 {
-                    FormworkDebugLog.Log($"  [PanelFamily] load EX: {ex.Message}");
+                    Fail($"load '{Path.GetFileName(path)}': {ex.Message}");
                 }
             }
         }
@@ -127,7 +143,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             try
             {
                 fam = app.NewFamilyDocument(templatePath);
-                if (fam == null) return null;
+                if (fam == null) { Fail("NewFamilyDocument returned null"); return null; }
 
                 var failures = new FamilyFailurePreprocessor();
                 using (var t = new Transaction(fam, "Tools28 FormworkPanel"))
@@ -145,8 +161,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     }
                     if (t.Commit() != TransactionStatus.Committed)
                     {
-                        FormworkDebugLog.Log(
-                            $"  [PanelFamily] '{familyName}' rolled back: {failures.JoinErrors()}");
+                        Fail($"{familyName}: rolled back ({failures.JoinErrors()})");
                         return null;
                     }
                 }
@@ -160,7 +175,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             }
             catch (Exception ex)
             {
-                FormworkDebugLog.Log($"  [PanelFamily] build '{familyName}' EX: {ex.Message}");
+                Fail($"{familyName}: {ex.Message}");
                 return null;
             }
             finally
@@ -193,18 +208,14 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             ViewPlan plan = new FilteredElementCollector(fam)
                 .OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
                 .FirstOrDefault(v => !v.IsTemplate);
-            if (plan == null)
-            {
-                FormworkDebugLog.Log("  [PanelFamily] plan view not found");
-                return false;
-            }
+            if (plan == null) return Fail("plan view not found in family template");
 
             FamilyManager fm = fam.FamilyManager;
             if (fm.CurrentType == null) fm.NewType("標準");
 
             FamilyParameter pWidth = AddLengthParam(fm, ParamWidth);
             FamilyParameter pSecond = AddLengthParam(fm, vertical ? ParamHeight : ParamDepth);
-            if (pWidth == null || pSecond == null) return false;
+            if (pWidth == null || pSecond == null) return Fail("could not add family parameters");
             fm.Set(pWidth, InitialSize);
             fm.Set(pSecond, InitialSize);
 
@@ -223,13 +234,13 @@ namespace Tools28.Commands.FormworkCalculator.Engine
 
             SketchPlane sp = SketchPlane.Create(fam, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero));
             Extrusion ext = fam.FamilyCreate.NewExtrusion(true, profile, sp, h);
-            if (ext == null) return false;
+            if (ext == null) return Fail("could not create extrusion");
             fam.Regenerate();
 
             if (vertical)
             {
                 var endParam = ext.get_Parameter(BuiltInParameter.EXTRUSION_END_PARAM);
-                if (endParam == null) return false;
+                if (endParam == null) return Fail("extrusion end parameter not found");
                 fm.AssociateElementParameterToFamilyParameter(endParam, pSecond);
             }
 
@@ -273,10 +284,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 Reference farFace = FindFaceReference(ext, axis);
                 Reference nearFace = FindFaceReference(ext, axis.Negate());
                 if (farFace == null || nearFace == null)
-                {
-                    FormworkDebugLog.Log($"  [PanelFamily] face ref not found axis={axis}");
-                    return false;
-                }
+                    return Fail($"face reference not found (axis={axis})");
 
                 fam.FamilyCreate.NewAlignment(plan, end.GetReference(), farFace);
                 try { fam.FamilyCreate.NewAlignment(plan, origin.GetReference(), nearFace); }
@@ -288,14 +296,13 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 XYZ offset = side.Multiply(-1.5);
                 Line dimLine = Line.CreateBound(offset, at + offset);
                 Dimension dim = fam.FamilyCreate.NewLinearDimension(plan, dimLine, refs);
-                if (dim == null) return false;
+                if (dim == null) return Fail("could not create dimension");
                 dim.FamilyLabel = param;
                 return true;
             }
             catch (Exception ex)
             {
-                FormworkDebugLog.Log($"  [PanelFamily] ConstrainAxis axis={axis} EX: {ex.Message}");
-                return false;
+                return Fail($"constraint (axis={axis}): {ex.Message}");
             }
         }
 
@@ -346,14 +353,13 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 fam.Regenerate();
                 bool ok = Math.Abs(size - baseSize * 2) < 1e-4;
                 if (!ok)
-                    FormworkDebugLog.Log(
-                        $"  [PanelFamily] flex NG param='{p.Definition.Name}' expected={baseSize * 2:F4} actual={size:F4}");
-                return ok;
+                    return Fail($"shape does not follow '{p.Definition.Name}' " +
+                        $"(expected={baseSize * 2:F3} actual={size:F3})");
+                return true;
             }
             catch (Exception ex)
             {
-                FormworkDebugLog.Log($"  [PanelFamily] flex EX: {ex.Message}");
-                return false;
+                return Fail($"flex test: {ex.Message}");
             }
         }
 
@@ -391,7 +397,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             }
             catch (Exception ex)
             {
-                FormworkDebugLog.Log($"  [PanelFamily] AddParameter '{name}' EX: {ex.Message}");
+                Fail($"AddParameter '{name}': {ex.Message}");
                 return null;
             }
         }

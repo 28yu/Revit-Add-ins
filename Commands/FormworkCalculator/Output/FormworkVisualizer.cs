@@ -63,6 +63,9 @@ namespace Tools28.Commands.FormworkCalculator.Output
                 = new Dictionary<string, (byte, byte, byte)>();
             // このソースビューの DirectShape を識別するマーカー値
             public string MarkerValue;
+            // 寸法を変えられる型枠パネル (ファミリ) で作った数と、パネルの準備ができていたか
+            public int PanelCount;
+            public bool PanelFamilyReady;
         }
 
         private static readonly Dictionary<CategoryGroup, (byte R, byte G, byte B)> _categoryColors
@@ -721,6 +724,8 @@ namespace Tools28.Commands.FormworkCalculator.Output
             }
 
             int formworkShapesCount = vr.CreatedShapeIds.Count;
+            vr.PanelCount = panelPlacer?.PlacedCount ?? 0;
+            vr.PanelFamilyReady = panelPlacer != null;
             FormworkDebugLog.Log(
                 $"  [Visual] panels placed={panelPlacer?.PlacedCount ?? 0} " +
                 $"(panelFamilyLoaded={panelPlacer != null}) keptFacesSkipped={skippedKeptFaces}");

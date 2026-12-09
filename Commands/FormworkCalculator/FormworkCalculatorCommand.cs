@@ -188,6 +188,8 @@ namespace Tools28.Commands.FormworkCalculator
                 ElementId summaryScheduleId = null;
                 ElementId sheetId = null;
                 int totalShapesCreated = 0;
+                int totalPanelsCreated = 0;
+                bool panelFamilyReady = false;
                 // 集計表IDをシート配置用に保持
                 var allMainScheduleIds = new List<ElementId>();
 
@@ -303,6 +305,11 @@ namespace Tools28.Commands.FormworkCalculator
                                 if (settings.Create3DView)
                                 {
                                     var v3d = FormworkVisualizer.CreateVisualization(doc, r, settings, sv, updateMode);
+                                    if (v3d != null)
+                                    {
+                                        totalPanelsCreated += v3d.PanelCount;
+                                        panelFamilyReady |= v3d.PanelFamilyReady;
+                                    }
                                     if (v3d?.AnalysisView != null)
                                     {
                                         perViewAnalysisViewIds.Add(v3d.AnalysisView.Id);
@@ -565,6 +572,19 @@ namespace Tools28.Commands.FormworkCalculator
 
                 if (totalShapesCreated > 0)
                     summary += "\n\n" + string.Format(Loc.S("Formwork.ShapesCreated"), totalShapesCreated);
+
+                // 型枠パネル (寸法を変えられるファミリ) の作成状況。作れなかったときは理由を出す
+                if (settings.Create3DView)
+                {
+                    if (totalPanelsCreated > 0)
+                        summary += "\n" + string.Format(Loc.S("Formwork.PanelsCreated"), totalPanelsCreated);
+                    else if (!panelFamilyReady)
+                        summary += "\n" + string.Format(Loc.S("Formwork.PanelsFailed"),
+                            string.IsNullOrEmpty(FormworkPanelFamily.LastFailure)
+                                ? "-" : FormworkPanelFamily.LastFailure);
+                    else
+                        summary += "\n" + Loc.S("Formwork.PanelsNone");
+                }
 
                 if (perViewScheduleIds.Count > 0)
                     summary += "\n" + Loc.S("Formwork.ScheduleCreated");
