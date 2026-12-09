@@ -1084,8 +1084,8 @@ namespace Tools28.Commands.FormworkCalculator.Output
                 if (solids.Count == 0) continue;
 
                 // Union を試みる（複数 Solid を 1 シェイプにまとめる）。失敗時は個別に出す。
-                var unioned = SolidUnionProcessor.Union(solids);
-                var emit = unioned != null ? new List<Solid> { unioned } : solids;
+                var emit = SolidUnionProcessor.UnionKeepAll(solids);
+                if (emit.Count == 0) emit = solids;
 
                 string levelName = string.Empty;
                 try { levelName = Engine.ElementCollector.GetElementLevelName(src); } catch { }

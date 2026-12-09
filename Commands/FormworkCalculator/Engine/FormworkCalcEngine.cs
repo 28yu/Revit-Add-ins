@@ -528,6 +528,50 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     $"nestedGenericModelSolids={gmSolids.Count} gmFacesDeducted={gmFaces}");
         }
 
+        /// <summary>
+        /// 面を分類する。結合できずに別々に残ったソリッドがある場合、
+        /// 同じ要素のほかのソリッドに重なって (埋もれて) いる面は型枠不要 (接触控除) にする。
+        /// 結合が成功していれば (ソリッド 1 個) 従来の ClassifyAll と同じ結果になる。
+        /// </summary>
+        private static List<FaceClassifier.FaceInfo> ClassifyFacesKeepAll(
+            Element elem, List<Solid> solids, double minZ, double maxZ)
+        {
+            if (solids == null || solids.Count <= 1)
+                return FaceClassifier.ClassifyAll(solids ?? new List<Solid>(), minZ, maxZ);
+
+            const double outwardOffsetFeet = 0.0164; // ≈ 5mm
+            const double insideTolFeet = 0.005;      // ≈ 1.5mm
+            var all = new List<FaceClassifier.FaceInfo>();
+            int overlapped = 0;
+            for (int i = 0; i < solids.Count; i++)
+            {
+                var faces = FaceClassifier.ClassifyAll(new[] { solids[i] }, minZ, maxZ);
+                var others = new List<Solid>();
+                for (int j = 0; j < solids.Count; j++)
+                    if (j != i && solids[j] != null) others.Add(solids[j]);
+
+                foreach (var f in faces)
+                {
+                    if (f?.Face == null || f.Normal == null) continue;
+                    XYZ center = BuriedFaceDetector.TryGetFaceCenter(f.Face);
+                    if (center == null) continue;
+                    XYZ pOut = center + f.Normal.Multiply(outwardOffsetFeet);
+                    if (BuriedFaceDetector.IsPointInsideAnySolid(pOut, others, insideTolFeet))
+                    {
+                        f.FaceType = FaceType.DeductedContact;
+                        overlapped++;
+                    }
+                }
+                all.AddRange(faces);
+            }
+
+            if (FormworkDebugLog.Enabled)
+                FormworkDebugLog.Log(
+                    $"  [KeepAllFaces] E{elem?.Id.IntValue()} solids={solids.Count} " +
+                    $"faces={all.Count} overlappedDeducted={overlapped}");
+            return all;
+        }
+
         private static string CategoryShort(CategoryGroup cg)
         {
             switch (cg)
@@ -795,11 +839,11 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     $"transformedSolids={solids.Count} txVol={txVol:F4}ft³");
             }
 
-            Solid unioned = SolidUnionProcessor.Union(solids);
-            var finalSolids = unioned != null ? new List<Solid> { unioned } : solids;
+            var finalSolids = SolidUnionProcessor.UnionKeepAll(solids);
+            if (finalSolids.Count == 0) finalSolids = solids;
 
             var (minZ, maxZ) = FaceClassifier.GetZRange(finalSolids);
-            var faceInfos = FaceClassifier.ClassifyAll(finalSolids, minZ, maxZ);
+            var faceInfos = ClassifyFacesKeepAll(elem, finalSolids, minZ, maxZ);
 
             // 基礎以外の最下面は FormworkRequired として扱う（梁底・柱底等は形枠必要）
             // 他要素との接触は ContactDetector が個別に検出する
@@ -1334,10 +1378,10 @@ namespace Tools28.Commands.FormworkCalculator.Engine
 
                 var solids = SolidUnionProcessor.GetSolids(elem, xform);
                 if (solids.Count == 0) continue;
-                var unioned = SolidUnionProcessor.Union(solids);
-                var final = unioned != null ? new List<Solid> { unioned } : solids;
+                var final = SolidUnionProcessor.UnionKeepAll(solids);
+                if (final.Count == 0) final = solids;
                 var (minZ, maxZ) = FaceClassifier.GetZRange(final);
-                var faces = FaceClassifier.ClassifyAll(final, minZ, maxZ);
+                var faces = ClassifyFacesKeepAll(elem, final, minZ, maxZ);
 
                 bool isFoundation = ElementCollector.ToCategoryGroup(elem) == CategoryGroup.Foundation;
                 bool isSlab = ElementCollector.ToCategoryGroup(elem) == CategoryGroup.Slab;

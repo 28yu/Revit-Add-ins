@@ -205,6 +205,63 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             }
         }
 
+        /// <summary>
+        /// ソリッドを結合する。結合に失敗したソリッドは捨てずに別のソリッドとして残す
+        /// (マスの複数フォーム等で、形状の一部が型枠集計から抜け落ちるのを防ぐ)。
+        /// 失敗したものは最後にもう一度だけ結合を試す (順番によって成功することがあるため)。
+        /// 戻り値の先頭が結合済みのソリッド、2 個目以降が結合できなかったソリッド。
+        /// </summary>
+        internal static List<Solid> UnionKeepAll(IEnumerable<Solid> solids)
+        {
+            Solid acc = null;
+            var failed = new List<Solid>();
+            foreach (var s in solids)
+            {
+                if (s == null || s.Volume <= MinSolidVolume) continue;
+                if (acc == null) { acc = s; continue; }
+                if (!TryUnion(ref acc, s)) failed.Add(s);
+            }
+
+            var result = new List<Solid>();
+            if (acc == null) return result;
+
+            var leftovers = new List<Solid>();
+            foreach (var s in failed)
+            {
+                if (!TryUnion(ref acc, s)) leftovers.Add(s);
+            }
+            result.Add(acc);
+            result.AddRange(leftovers);
+
+            if (failed.Count > 0 && FormworkDebugLog.Enabled)
+                FormworkDebugLog.Log(
+                    $"  [UnionKeepAll] failed={failed.Count} recoveredByRetry={failed.Count - leftovers.Count} " +
+                    $"keptSeparately={leftovers.Count}");
+            return result;
+        }
+
+        private static bool TryUnion(ref Solid acc, Solid s)
+        {
+            try
+            {
+                var r = BooleanOperationsUtils.ExecuteBooleanOperation(
+                    acc, s, BooleanOperationsType.Union);
+                if (r != null && r.Volume > MinSolidVolume)
+                {
+                    acc = r;
+                    return true;
+                }
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (FormworkDebugLog.Enabled)
+                    FormworkDebugLog.Log(
+                        $"  [UnionFail] solid vol={s.Volume:F4}: {ex.GetType().Name}: {ex.Message}");
+                return false;
+            }
+        }
+
         internal static Solid Union(IEnumerable<Solid> solids)
         {
             Solid acc = null;
