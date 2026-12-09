@@ -104,7 +104,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                         if (!IsPointInsideBBox(pOut, bbB, BBoxMarginFeet)) continue;
 
                         pointInSolidChecks++;
-                        if (IsPointInsideAnySolid(pOut, ctxB.Solids, InsideTolFeet))
+                        if (IsPointInsideAnySolid(pOut, ctxB.Solids, InsideTolFeet)
+                            && IsMostlyBuried(face, ctxB.Solids, ctxA.ElementId, ctxB.ElementId))
                         {
                             face.FaceType = FaceType.DeductedContact;
                             demoted++;
@@ -130,7 +131,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                         {
                             if (!IsPointInsideBBox(pOut, gm.BB, BBoxMarginFeet)) continue;
                             pointInSolidChecks++;
-                            if (IsPointInsideAnySolid(pOut, gm.Solids, InsideTolFeet))
+                            if (IsPointInsideAnySolid(pOut, gm.Solids, InsideTolFeet)
+                                && IsMostlyBuried(face, gm.Solids, ctxA.ElementId, gm.ElementId))
                             {
                                 face.FaceType = FaceType.DeductedContact;
                                 demoted++;
@@ -368,6 +370,52 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 if (pc.OtherElementId == otherElementId) return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// 面の中心だけでなく、面の上の複数の点 (格子状) で「すぐ外側が相手のソリッドの中か」を調べ、
+        /// 8 割以上が中なら「面のほぼ全体が埋もれている」とみなす。
+        /// 中心だけで判定すると、床の裏面が一部だけマスに載っている場合などに
+        /// 面全体が控除されて型枠が抜けていた (2026-12-09)。
+        /// 一部だけ埋もれている面は型枠ありのまま残す (部分的な接触は ContactFaceDetector が扱う)。
+        /// </summary>
+        internal static bool IsMostlyBuried(
+            FaceClassifier.FaceInfo face, List<Solid> solids, int idA, int idB)
+        {
+            if (face?.Face == null || solids == null) return false;
+            const int n = 4; // 5×5 = 最大 25 点
+            int tested = 0, inside = 0;
+            try
+            {
+                BoundingBoxUV bb = face.Face.GetBoundingBox();
+                for (int i = 0; i <= n; i++)
+                {
+                    for (int j = 0; j <= n; j++)
+                    {
+                        // 縁ちょうどの点は隣の面と紛らわしいので 5%〜95% の範囲で取る
+                        double u = bb.Min.U + (bb.Max.U - bb.Min.U) * (0.05 + 0.9 * i / n);
+                        double v = bb.Min.V + (bb.Max.V - bb.Min.V) * (0.05 + 0.9 * j / n);
+                        var uv = new UV(u, v);
+                        if (!face.Face.IsInside(uv)) continue;
+                        XYZ p = face.Face.Evaluate(uv);
+                        XYZ nrm = null;
+                        try { nrm = face.Face.ComputeNormal(uv)?.Normalize(); } catch { }
+                        if (nrm == null) nrm = face.Normal;
+                        if (p == null || nrm == null) continue;
+                        tested++;
+                        if (IsPointInsideAnySolid(p + nrm.Multiply(SampleOffsetFeet), solids, InsideTolFeet))
+                            inside++;
+                    }
+                }
+            }
+            catch { return true; } // 調べられないときは従来どおり中心の判定に従う
+            if (tested == 0) return true;
+            bool mostly = inside >= tested * 0.8;
+            if (!mostly && FormworkDebugLog.Enabled)
+                FormworkDebugLog.Log(
+                    $"  [Buried-Partial] E{idA} face area={face.Area:F3}ft² 中心は E{idB} の中だが " +
+                    $"一部だけ ({inside}/{tested} 点) → 型枠ありのまま");
+            return mostly;
         }
 
         internal static XYZ TryGetFaceCenter(Face f)

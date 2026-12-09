@@ -23,6 +23,16 @@ namespace Tools28.Commands.FormworkCalculator.Engine
         // CurrentView モードでリンク要素の solid をこの範囲にクリップする。
         private Solid _sectionBoxSolid;
 
+        /// <summary>算出対象のマスのソリッド (ワールド座標)。床などがマスに食い込んでいるとき、その部分を削るのに使う。</summary>
+        private List<MassVolume> _massVolumes = new List<MassVolume>();
+
+        internal class MassVolume
+        {
+            internal int ElementId;
+            internal List<Solid> Solids;
+            internal BoundingBoxXYZ BB;
+        }
+
         internal FormworkCalcEngine(
             Document doc,
             FormworkSettings settings,
@@ -210,6 +220,9 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 .ToList();
             var openingDeltas = OpeningProcessor.Compute(_doc, hostElements);
             var openingMap = openingDeltas.ToDictionary(o => o.HostElementId, o => o);
+
+            // マスのソリッドを先に集める (床などのマスに食い込んだ部分を削るため)
+            _massVolumes = CollectMassVolumes(sources.Select(s => (s.SurrogateId, s.Element, s.Transform)));
 
             // Pass 1: 要素毎に面を分類
             _progress?.Report($"Pass 1: 面分類中... 0 / {sources.Count}");
@@ -859,6 +872,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
 
             var finalSolids = SolidUnionProcessor.UnionKeepAll(solids);
             if (finalSolids.Count == 0) finalSolids = solids;
+            finalSolids = SubtractMassVolumes(elem, src.SurrogateId, finalSolids, _massVolumes);
+            if (finalSolids.Count == 0) return null; // マスの中に完全に入っている
 
             var (minZ, maxZ) = FaceClassifier.GetZRange(finalSolids);
             var faceInfos = ClassifyFacesKeepAll(elem, finalSolids, minZ, maxZ);
@@ -1284,6 +1299,107 @@ namespace Tools28.Commands.FormworkCalculator.Engine
         /// <summary>
         /// 変換適用後の Solid 群からワールド座標系の BoundingBox を計算する。
         /// </summary>
+        /// <summary>算出対象のうちマスのソリッドを集める (ワールド座標)。</summary>
+        private static List<MassVolume> CollectMassVolumes(
+            IEnumerable<(int id, Element elem, Transform xform)> inputs)
+        {
+            var list = new List<MassVolume>();
+            foreach (var (id, elem, xform) in inputs)
+            {
+                if (elem == null) continue;
+                if (ElementCollector.ToCategoryGroup(elem) != CategoryGroup.Mass) continue;
+                try
+                {
+                    var solids = SolidUnionProcessor.GetSolids(elem, xform ?? Transform.Identity);
+                    if (solids.Count == 0) continue;
+                    var bb = ComputeWorldBoundingBox(solids);
+                    if (bb == null) continue;
+                    list.Add(new MassVolume { ElementId = id, Solids = solids, BB = bb });
+                }
+                catch { }
+            }
+            if (FormworkDebugLog.Enabled)
+                FormworkDebugLog.Log($"  [MassCut] mass volumes collected: {list.Count}");
+            return list;
+        }
+
+        /// <summary>
+        /// マス以外の要素 (床など) がマスに食い込んでいるとき、食い込んだ部分を削る。
+        /// Revit では床とマスは「結合」されないので、そのままだと
+        ///  - 床の側面・裏面の中心がマスの中に入り、面全体が「埋もれた面」として控除される (型枠が抜ける)
+        ///  - マスの中に入った床の面に型枠ができる (取り合いに型枠が出る)
+        /// という誤りになる。重なる部分はマス側のコンクリートとして扱い、床からは差し引く。
+        /// 削った後の床の切り口はマスの面と接しているので、接触・埋もれ判定で型枠不要になる。
+        /// </summary>
+        private static List<Solid> SubtractMassVolumes(
+            Element elem, int elementId, List<Solid> solids, List<MassVolume> masses)
+        {
+            if (masses == null || masses.Count == 0 || solids == null || solids.Count == 0) return solids;
+            if (ElementCollector.ToCategoryGroup(elem) == CategoryGroup.Mass) return solids;
+
+            BoundingBoxXYZ bb = ComputeWorldBoundingBox(solids);
+            if (bb == null) return solids;
+
+            var result = new List<Solid>(solids);
+            int cuts = 0;
+            double volBefore = 0, volAfter = 0;
+            try { volBefore = solids.Sum(x => x?.Volume ?? 0); } catch { }
+            foreach (var m in masses)
+            {
+                if (m.ElementId == elementId) continue;
+                if (!BoxesOverlap(bb, m.BB)) continue;
+                foreach (var ms in m.Solids)
+                {
+                    if (ms == null) continue;
+                    var next = new List<Solid>();
+                    foreach (var s in result)
+                    {
+                        if (s == null) continue;
+                        try
+                        {
+                            var diff = BooleanOperationsUtils.ExecuteBooleanOperation(
+                                s, ms, BooleanOperationsType.Difference);
+                            if (diff == null) { next.Add(s); continue; }
+                            double dv = diff.Volume;
+                            if (Math.Abs(dv - s.Volume) > 1e-6) cuts++;
+                            if (dv > 1e-6) next.Add(diff);
+                        }
+                        catch (Exception ex)
+                        {
+                            next.Add(s);
+                            if (FormworkDebugLog.Enabled)
+                                FormworkDebugLog.Log(
+                                    $"  [MassCut] E{elementId} - Mass E{m.ElementId} difference EX: {ex.Message} → 削らずに続行");
+                        }
+                    }
+                    result = next;
+                }
+            }
+            if (result.Count == 0)
+            {
+                // 要素がマスの中に完全に入っている → 型枠の面は無い
+                if (FormworkDebugLog.Enabled)
+                    FormworkDebugLog.Log($"  [MassCut] E{elementId} はマスの中に完全に入っている → 型枠なし");
+                return result;
+            }
+            if (cuts > 0 && FormworkDebugLog.Enabled)
+            {
+                try { volAfter = result.Sum(x => x?.Volume ?? 0); } catch { }
+                FormworkDebugLog.Log(
+                    $"  [MassCut] E{elementId} マスに食い込んだ部分を削った: cuts={cuts} " +
+                    $"vol {volBefore * 0.0283168:F3}→{volAfter * 0.0283168:F3}m³");
+            }
+            return result;
+        }
+
+        private static bool BoxesOverlap(BoundingBoxXYZ a, BoundingBoxXYZ b)
+        {
+            const double tol = 0.01;
+            return a.Min.X <= b.Max.X + tol && a.Max.X >= b.Min.X - tol
+                && a.Min.Y <= b.Max.Y + tol && a.Max.Y >= b.Min.Y - tol
+                && a.Min.Z <= b.Max.Z + tol && a.Max.Z >= b.Min.Z - tol;
+        }
+
         private static BoundingBoxXYZ ComputeWorldBoundingBox(IEnumerable<Solid> solids)
         {
             double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue;
@@ -1431,6 +1547,18 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             var contexts = new List<ContactFaceDetector.ElementFacesContext>();
             var registry = result.SourceRegistry as ElementSourceRegistry;
 
+            // マスのソリッドを先に集める (Run と同じく、床などのマスに食い込んだ部分を削る)
+            var massInputs = new List<(int, Element, Transform)>();
+            foreach (var er in result.ElementResults)
+            {
+                if (er.Category != CategoryGroup.Mass) continue;
+                ElementSource msrc = registry?.Get(er.ElementId);
+                Element melem = msrc?.Element;
+                if (melem == null) { try { melem = doc.GetElement(new ElementId(er.ElementId)); } catch { } }
+                if (melem != null) massInputs.Add((er.ElementId, melem, msrc?.Transform ?? Transform.Identity));
+            }
+            var massVolumes = CollectMassVolumes(massInputs);
+
             foreach (var er in result.ElementResults)
             {
                 ElementSource src = registry?.Get(er.ElementId);
@@ -1447,6 +1575,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 if (solids.Count == 0) continue;
                 var final = SolidUnionProcessor.UnionKeepAll(solids);
                 if (final.Count == 0) final = solids;
+                final = SubtractMassVolumes(elem, er.ElementId, final, massVolumes);
+                if (final.Count == 0) continue;
                 var (minZ, maxZ) = FaceClassifier.GetZRange(final);
                 var faces = ClassifyFacesKeepAll(elem, final, minZ, maxZ);
 
