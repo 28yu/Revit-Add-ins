@@ -41,6 +41,15 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             /// Phase 2 で視覚化を厳密化する際にも使う。
             /// </summary>
             public List<PartialContact> PartialContacts = new List<PartialContact>();
+
+            /// <summary>
+            /// 面のうち、ほかの要素に覆われている割合 (0〜1)。マスの面や曲面で使う
+            /// (FaceCoverageDetector)。0 より大きいときは PartialContacts の代わりにこれで面積を減らす。
+            /// </summary>
+            public double CoveredFraction = 0.0;
+
+            /// <summary>面を覆っている要素のソリッド。表示用の型枠の形からこれを差し引く。</summary>
+            public List<Autodesk.Revit.DB.Solid> CoveringSolids;
         }
 
         /// <summary>

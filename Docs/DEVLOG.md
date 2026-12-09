@@ -1202,6 +1202,13 @@ git pull origin main
 - 修正 1: マスのソリッドを先に集め（`CollectMassVolumes`）、マス以外の要素からマスと重なる部分を差し引く（`SubtractMassVolumes`、`ClassifyElementFaces` と `RecomputeFaces` の両方）。切り口はマスの面に接するので埋もれ判定で型枠不要になる。完全にマスの中なら要素ごと型枠なし。ログ `[MassCut]`
 - 修正 2: `BuriedFaceDetector.IsMostlyBuried`: 中心が相手の中でも、面の上 5×5 点のうち 8 割以上が中のときだけ控除する。一部だけ埋もれた面は型枠ありのまま（ログ `[Buried-Partial]`）。⚠ ほかの部位でも「一部だけ重なる面」は控除しなくなったので、面積がやや増える方向に変わりうる
 
+### マスの面・曲面の部分的な覆い（2026-12-09）
+- 症状: 床が取り付く箇所で R 型枠が片側だけ真っすぐ／マスの面の床が接する部分に型枠が残る
+- 原因 1: 部分接触の表示処理（PartialContactClipper / TryBuildCarvedFaceSolid）は面を**平らな板**として作るため、部分接触のある曲面は真っすぐな板になっていた
+- 原因 2: ContactFaceDetector の部分接触は平らな面どうしが向かい合う前提（面の中心の法線 1 本で判定）なので、マスの曲面と床の切り口の接触が見つからなかった
+- 修正: `FaceCoverageDetector`（Pass 2c）。マスの面すべてとほかの要素の曲面について、面の上 9×9 点のすぐ外側が近くの要素の中かを調べ、覆われた割合 `CoveredFraction` で面積を差し引く（95% 以上なら接触控除）。部分接触は消して二重に引かない。表示は元の形（曲面は三角柱の束）から覆っている要素のソリッドを Boolean で差し引く（`FormworkVisualizer.SubtractCovering`）
+- この 2 種類の面は BuriedFaceDetector の要素どうしの判定から外した（一般モデル障害物の判定は残す）。ログ `[Coverage]`
+
 ## FormworkCalculator 開発知見
 
 ### ワークセット可視性の落とし穴（2026-05-21）

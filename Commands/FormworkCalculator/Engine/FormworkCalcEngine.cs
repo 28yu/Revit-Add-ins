@@ -302,6 +302,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             //  - 接合されずに体積が重なっている要素 (床×布基礎等) の埋没面
             _progress?.Report("Pass 2b: 埋もれ面を検出中...");
             BuriedFaceDetector.Run(contexts, _doc);
+            // マスの面・曲面が一部だけ床などに覆われている割合を求める (面積と表示の両方に使う)
+            FaceCoverageDetector.Run(contexts);
             LogLinkSweepFaceTypeDelta(
                 contexts, srcByContext, linkSweepFaceSnapshot, "post-BuriedFaceDetector");
 
@@ -1662,6 +1664,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
 
             ContactFaceDetector.RefineContactFaces(contexts);
             BuriedFaceDetector.Run(contexts, doc);
+            FaceCoverageDetector.Run(contexts);
 
             // 各面の有効面積を計算して FaceInfo に保存。
             // RecomputeFaces は新しい FaceInfo インスタンスを作るため、BuildElementResult
@@ -1694,7 +1697,13 @@ namespace Tools28.Commands.FormworkCalculator.Engine
         {
             clipperStatus = "no-partial";
             double effectiveFeetSq = fi.Area;
-            if (fi.PartialContacts.Count > 0)
+            if (fi.CoveredFraction > 0)
+            {
+                // マスの面・曲面: 覆われた割合 (FaceCoverageDetector) で差し引く
+                effectiveFeetSq = fi.Area * (1.0 - fi.CoveredFraction);
+                clipperStatus = $"coverage({fi.CoveredFraction:P0})";
+            }
+            else if (fi.PartialContacts.Count > 0)
             {
                 var clip = PartialContactClipper.TryClip(fi);
                 if (clip.Success && clip.Solids.Count > 0)

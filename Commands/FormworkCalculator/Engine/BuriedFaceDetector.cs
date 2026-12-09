@@ -87,8 +87,12 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                     XYZ pOut = pCenter + face.Normal.Multiply(SampleOffsetFeet);
 
                     bool faceDemoted = false;
+                    // マスの面と曲面は FaceCoverageDetector が覆われた割合で細かく扱うので、ここでは見ない
+                    bool coverageHandles = ctxA.Category == Models.CategoryGroup.Mass
+                        || !(face.Face is PlanarFace);
                     foreach (var ctxB in contexts)
                     {
+                        if (coverageHandles) break;
                         if (ctxB == null) continue;
                         if (ctxB.ElementId == ctxA.ElementId) continue;
                         if (ctxB.Solids == null || ctxB.Solids.Count == 0) continue;

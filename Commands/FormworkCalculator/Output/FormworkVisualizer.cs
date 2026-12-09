@@ -592,6 +592,24 @@ namespace Tools28.Commands.FormworkCalculator.Output
                         partSolids = new List<Solid> { thin };
                     }
 
+                    // マスの面・曲面のうち床などに覆われた部分を、型枠の形から差し引く
+                    // (面積は FaceCoverageDetector の割合で差し引き済み。ここは見た目を合わせる)
+                    if (fi.FaceType == FaceType.FormworkRequired
+                        && fi.CoveringSolids != null && fi.CoveringSolids.Count > 0)
+                    {
+                        if (curvedBundle != null)
+                        {
+                            curvedBundle = SubtractCovering(curvedBundle, fi.CoveringSolids);
+                            if (curvedBundle.Count == 0) continue;
+                            partSolids = new List<Solid> { curvedBundle[0] };
+                        }
+                        else
+                        {
+                            partSolids = SubtractCovering(partSolids, fi.CoveringSolids);
+                            if (partSolids.Count == 0) continue;
+                        }
+                    }
+
                     bool isFormworkRequired = (fi.FaceType == FaceType.FormworkRequired);
 
                     // 同一面の DirectShape ピース間で面積を按分する: piece.Volume / sum を share とする。
@@ -2781,6 +2799,62 @@ namespace Tools28.Commands.FormworkCalculator.Output
         /// 曲面を三角形に分割し、三角形ごとに面の外側へ薄く押し出した三角柱を作る。
         /// 1 つの DirectShape にまとめて表示するため、ソリッドのリストを返す。
         /// </summary>
+        /// <summary>
+        /// 型枠の形 (薄板・三角柱) から、面を覆っている要素のソリッドを差し引く。
+        /// 型枠の薄板は面の外側にあるので、覆っている要素と重なる部分がちょうど不要な部分になる。
+        /// 差し引けなかったものは元の形のまま残す。
+        /// </summary>
+        private static List<Solid> SubtractCovering(List<Solid> pieces, List<Solid> covering)
+        {
+            var result = new List<Solid>();
+            foreach (var piece in pieces)
+            {
+                if (piece == null) continue;
+                Solid cur = piece;
+                BoundingBoxXYZ pb = null;
+                try
+                {
+                    var b = cur.GetBoundingBox();
+                    if (b != null)
+                        pb = new BoundingBoxXYZ
+                        {
+                            Min = b.Transform.OfPoint(b.Min),
+                            Max = b.Transform.OfPoint(b.Max),
+                        };
+                }
+                catch { }
+                foreach (var cs in covering)
+                {
+                    if (cs == null || cur == null) continue;
+                    try
+                    {
+                        if (pb != null)
+                        {
+                            var cbb = cs.GetBoundingBox();
+                            if (cbb != null)
+                            {
+                                XYZ cmin = cbb.Transform.OfPoint(cbb.Min), cmax = cbb.Transform.OfPoint(cbb.Max);
+                                double m = 0.01;
+                                bool ov = Math.Min(pb.Min.X, pb.Max.X) <= Math.Max(cmin.X, cmax.X) + m
+                                    && Math.Max(pb.Min.X, pb.Max.X) >= Math.Min(cmin.X, cmax.X) - m
+                                    && Math.Min(pb.Min.Y, pb.Max.Y) <= Math.Max(cmin.Y, cmax.Y) + m
+                                    && Math.Max(pb.Min.Y, pb.Max.Y) >= Math.Min(cmin.Y, cmax.Y) - m
+                                    && Math.Min(pb.Min.Z, pb.Max.Z) <= Math.Max(cmin.Z, cmax.Z) + m
+                                    && Math.Max(pb.Min.Z, pb.Max.Z) >= Math.Min(cmin.Z, cmax.Z) - m;
+                                if (!ov) continue;
+                            }
+                        }
+                        var diff = BooleanOperationsUtils.ExecuteBooleanOperation(
+                            cur, cs, BooleanOperationsType.Difference);
+                        cur = (diff != null && diff.Volume > 1e-9) ? diff : null;
+                    }
+                    catch { /* 差し引けないときはそのまま */ }
+                }
+                if (cur != null) result.Add(cur);
+            }
+            return result;
+        }
+
         /// <summary>R (曲面) の型枠の部位名・区分に付ける印。例: 「壁」→「壁(R)」。</summary>
         internal const string CurvedPartSuffix = "(R)";
 
