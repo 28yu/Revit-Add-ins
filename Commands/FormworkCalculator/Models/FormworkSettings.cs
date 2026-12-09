@@ -70,6 +70,7 @@ namespace Tools28.Commands.FormworkCalculator.Models
             "StructuralFoundation",
             "Stairs",
             "Roofs",
+            "Mass",
         };
 
         public string ExcelOutputPath { get; set; } = string.Empty;

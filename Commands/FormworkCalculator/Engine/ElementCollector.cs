@@ -45,6 +45,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 { "StructuralFoundation", BuiltInCategory.OST_StructuralFoundation },
                 { "Stairs", BuiltInCategory.OST_Stairs },
                 { "Roofs", BuiltInCategory.OST_Roofs },
+                { "Mass", BuiltInCategory.OST_Mass },
             };
 
         internal static CollectionResult CollectAndClassify(
@@ -1134,6 +1135,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 case BuiltInCategory.OST_StructuralFoundation: return CategoryGroup.Foundation;
                 case BuiltInCategory.OST_Stairs: return CategoryGroup.Stairs;
                 case BuiltInCategory.OST_Roofs: return CategoryGroup.Roof;
+                case BuiltInCategory.OST_Mass: return CategoryGroup.Mass;
                 default: return CategoryGroup.Other;
             }
         }

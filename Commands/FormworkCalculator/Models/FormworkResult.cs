@@ -21,6 +21,7 @@ namespace Tools28.Commands.FormworkCalculator.Models
         Foundation,
         Stairs,
         Roof,
+        Mass,
         Other,
     }
 

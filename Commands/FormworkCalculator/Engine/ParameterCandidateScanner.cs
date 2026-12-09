@@ -59,6 +59,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 BuiltInCategory.OST_StructuralFoundation,
                 BuiltInCategory.OST_Stairs,
                 BuiltInCategory.OST_Roofs,
+                BuiltInCategory.OST_Mass,
                 BuiltInCategory.OST_Columns,
                 BuiltInCategory.OST_GenericModel,
             };

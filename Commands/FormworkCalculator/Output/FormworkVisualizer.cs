@@ -75,6 +75,7 @@ namespace Tools28.Commands.FormworkCalculator.Output
                 { CategoryGroup.Foundation, (160, 100, 220) },
                 { CategoryGroup.Stairs,     (60, 200, 220) },
                 { CategoryGroup.Roof,       (220, 100, 140) },
+                { CategoryGroup.Mass,       (140, 160, 90) },
                 { CategoryGroup.Other,      (180, 180, 180) },
             };
 
@@ -1735,6 +1736,7 @@ namespace Tools28.Commands.FormworkCalculator.Output
                 case CategoryGroup.Foundation: return "基礎";
                 case CategoryGroup.Stairs: return "階段";
                 case CategoryGroup.Roof: return "屋根";
+                case CategoryGroup.Mass: return "マス";
                 default: return "その他";
             }
         }
