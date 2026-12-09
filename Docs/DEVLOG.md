@@ -1163,6 +1163,20 @@ git pull origin main
   柱以外の曲面を除外。曲面の解析3Dビュー表示は、面を三角形分割して薄い三角柱の集まりを 1 つの DirectShape にする
   （`FormworkVisualizer.CreateCurvedFacePrisms`。柱は従来の表示処理のまま）
 
+### 型枠パネル（手で寸法を変えられる型枠）
+- 長方形で鉛直/水平の型枠は、DirectShape ではなく **型枠パネル ファミリ**（`28T_型枠パネル_鉛直` / `_水平`）で作る
+  （`Output/FormworkPanelPlacer.cs`）。ファミリは初回実行時に一般モデルのテンプレートから自動作成
+  （`Engine/FormworkPanelFamily.cs`。テンプレート探しは GenericModelMerge の `FamilyBuilder.FindGenericModelTemplate` を流用）
+  - 幅: x=0 の基準面と x=幅 の参照面に押し出しの両面を拘束し、寸法にラベル。高さ: 押し出し終端をパラメータに連動
+  - 作成後に寸法を 2 倍にして形が追従するかを確かめ、追従しなければ失敗扱い → 従来どおり DirectShape で作る
+  - .rfa の保存はトランザクションの外でしかできないため、コマンドの「ビュー作成」トランザクションの前に作って読み込む
+- 寸法変更時の面積再計算と「手動編集」の印は IUpdater（`Engine/FormworkPanelUpdater.cs`、Application.OnStartup で登録）。
+  アドインが型枠を作り直している間は `FormworkPanelUpdater.Suspended = true` で止める（コマンドのビュー作成 TX の前後）
+- 再実行時: 「手で変えた型枠を残す」ON なら、手動編集の型枠と同じ **面キー**（元要素 + 面の法線・中心 mm）の型枠は
+  削除せず、その面の型枠は作らない（`CleanupExistingFormworkShapes` → `keptFaceKeys`）。モデルを変えて面の位置が
+  変わると別の面扱いになり、残した型枠と新しい型枠が重なる点に注意
+- Excel の面積は実行時の計算値。手で変えた寸法が反映されるのは Revit の集計表（面積パラメータを合計）だけ
+
 ### ⚠ compile-check が dotnet 無しで「OK」と表示していた
 `scripts/compile-check/run.sh` は dotnet が無いと何もコンパイルせず、エラー行が無いので全版「OK」と出していた。
 このため Revit 2024 以降でしか出ないエラー（上の `Symbol` 廃止）を見逃して AutoBuild が失敗した。

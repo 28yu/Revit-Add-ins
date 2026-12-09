@@ -159,6 +159,8 @@ namespace Tools28
                 Tools28.Commands.AutoBackup.Services.AutoBackupService.Instance.Initialize(application);
                 // 印刷・PDF 出力の間だけ、タイプ名に「非表示」を含むテキストを隠す（ボタンなし・常時有効）
                 Tools28.Commands.PrintHiddenText.PrintHiddenTextService.Instance.Initialize(application);
+                // 型枠パネル (型枠数量算出で作るファミリ) の寸法を変えたら面積を計算し直す
+                Tools28.Commands.FormworkCalculator.Engine.FormworkPanelUpdater.Register(application.ActiveAddInId);
                 Log("OnStartup 完了");
 
                 if (ExpiryManager.ShouldShowWarning)
@@ -184,6 +186,7 @@ namespace Tools28
         {
             Tools28.Commands.AutoBackup.Services.AutoBackupService.Instance.Shutdown();
             Tools28.Commands.PrintHiddenText.PrintHiddenTextService.Instance.Shutdown();
+            Tools28.Commands.FormworkCalculator.Engine.FormworkPanelUpdater.Unregister(application.ActiveAddInId);
             Loc.LanguageChanged -= UpdateRibbonLanguage;
             AppDomain.CurrentDomain.AssemblyResolve -= OnAssemblyResolve;
             return Result.Succeeded;

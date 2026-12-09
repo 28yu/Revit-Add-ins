@@ -253,7 +253,35 @@ namespace Tools28.Commands.FormworkCalculator
                         }
                     }
 
+                    // 長方形の型枠を作る「型枠パネル」ファミリを用意する。
+                    // .rfa の作成・保存はトランザクションの外でしかできないため、ここで行う。
+                    // 作れなかった場合は従来どおり DirectShape だけで型枠を作る。
+                    if (settings.Create3DView)
+                    {
+                        try
+                        {
+                            var panelFiles = FormworkPanelFamily.PrepareFiles(doc, uiapp.Application);
+                            if (panelFiles.Count > 0)
+                            {
+                                using (var tFam = new Transaction(doc, Loc.S("Formwork.Txn.PanelFamily")))
+                                {
+                                    tFam.Start();
+                                    FormworkPanelFamily.LoadPrepared(doc, panelFiles);
+                                    tFam.Commit();
+                                }
+                            }
+                        }
+                        catch (Exception exFam)
+                        {
+                            FormworkDebugLog.Log($"  [CMD] PanelFamily EX: {exFam.Message}");
+                        }
+                    }
+
                     bool viewTxCommitted = false;
+                    // 型枠の作り直しの間は「手で変えた」扱いにしない (面積の自動更新を止める)
+                    FormworkPanelUpdater.Suspended = true;
+                    try
+                    {
                     using (var t = new Transaction(doc, Loc.S("Formwork.Txn.View")))
                     {
                         t.Start();
@@ -335,6 +363,11 @@ namespace Tools28.Commands.FormworkCalculator
                             TaskDialog.Show(Loc.S("Common.Error"),
                                 string.Format(Loc.S("Formwork.ViewFailed"), ex.Message));
                         }
+                    }
+                    }
+                    finally
+                    {
+                        FormworkPanelUpdater.Suspended = false;
                     }
 
                     // 取り消された場合、上で集めた ID はモデルに存在しない。
@@ -677,6 +710,7 @@ namespace Tools28.Commands.FormworkCalculator
                 ExcludeLgsWalls = src.ExcludeLgsWalls,
                 SlopedWallTopWidthThresholdMm = src.SlopedWallTopWidthThresholdMm,
                 IncludeCurvedFaces = src.IncludeCurvedFaces,
+                KeepEditedPanels = src.KeepEditedPanels,
                 IncludedCategories = src.IncludedCategories,
                 ExcelOutputPath = src.ExcelOutputPath,
             };

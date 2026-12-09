@@ -33,6 +33,9 @@ namespace Tools28.Commands.FormworkCalculator.Engine
         public const string ParamPartialContact = "28Tools_Formwork_部分接触"; // "Yes"/"No" - T字結合等で主面の一部が他要素に接触
         public const string ParamSource = "28Tools_Formwork_ソース";    // "ホスト" or リンクファイル名
         public const string ParamSourceView = "28Tools_Formwork_ソースビュー"; // 算出元の3Dビュー名
+        // 型枠パネル (ファミリ) 用。再実行時に「どの面の型枠か」「手で寸法を変えたか」を見分ける
+        public const string ParamFaceKey = "28Tools_Formwork_面キー";     // 元要素と面の位置から作る識別文字列
+        public const string ParamEdited = "28Tools_Formwork_手動編集";     // "Yes" = 手で寸法・位置を変えた
 
         // ビュー/集計表/シート用の出力タグ。リネームされても追跡可能にする。
         public const string ParamRelatedSourceView = "28Tools_Formwork_関連ソースビュー"; // 紐づくソースビュー名
@@ -102,6 +105,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 CreateAndBindText(defGroup, bindingMap, binding, ParamPartialContact);
                 CreateAndBindText(defGroup, bindingMap, binding, ParamSource);
                 CreateAndBindText(defGroup, bindingMap, binding, ParamSourceView);
+                CreateAndBindText(defGroup, bindingMap, binding, ParamFaceKey);
+                CreateAndBindText(defGroup, bindingMap, binding, ParamEdited);
 
                 // 出力タグ (ビュー / 集計表 / シート向け)。リネーム後も追跡できるようにする。
                 CategorySet viewCatSet = app.Create.NewCategorySet();
@@ -160,7 +165,7 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             var map = doc.ParameterBindings;
             var it = map.ForwardIterator();
             bool m = false, c = false, l = false, g = false, a = false, p = false, s = false, sv = false,
-                 rsv = false, ok = false;
+                 rsv = false, ok = false, fk = false, ed = false;
             int newCatInt = (int)FormworkCategory;
             // ParamMarker のバインドに新カテゴリ (FormworkCategory) が含まれているかを判定する。
             // 旧バージョンで OST_GenericModel のみにバインドされているプロジェクトでは false を返し、
@@ -191,8 +196,10 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 else if (name == ParamSourceView) sv = true;
                 else if (name == ParamRelatedSourceView) rsv = true;
                 else if (name == ParamOutputKind) ok = true;
+                else if (name == ParamFaceKey) fk = true;
+                else if (name == ParamEdited) ed = true;
             }
-            return m && c && l && g && a && p && s && sv && rsv && ok && markerBoundToNewCat;
+            return m && c && l && g && a && p && s && sv && rsv && ok && fk && ed && markerBoundToNewCat;
         }
 
         /// <summary>
@@ -288,6 +295,37 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             }
             if (map.Contains(def)) map.ReInsert(def, binding);
             else map.Insert(def, binding);
+        }
+
+        internal static void SetFaceKey(Element e, string faceKey)
+        {
+            SetString(e, ParamFaceKey, faceKey ?? string.Empty);
+        }
+
+        internal static string GetString(Element e, string paramName)
+        {
+            try
+            {
+                var p = e?.LookupParameter(paramName);
+                return p != null && p.StorageType == StorageType.String ? (p.AsString() ?? string.Empty) : string.Empty;
+            }
+            catch { return string.Empty; }
+        }
+
+        internal static bool IsEdited(Element e) => GetString(e, ParamEdited) == "Yes";
+
+        internal static void MarkEdited(Element e) => SetString(e, ParamEdited, "Yes");
+
+        internal static void SetAreaFeet2(Element e, double areaFt2) => SetDouble(e, ParamArea, areaFt2);
+
+        internal static double GetAreaFeet2(Element e)
+        {
+            try
+            {
+                var p = e?.LookupParameter(ParamArea);
+                return p != null && p.StorageType == StorageType.Double ? p.AsDouble() : 0;
+            }
+            catch { return 0; }
         }
 
         private static void SetString(Element e, string paramName, string value)

@@ -79,6 +79,8 @@ namespace Tools28.Commands.FormworkCalculator.Views
             txtShowDeducted.Text = Loc.S("Formwork.Option.ShowDeducted");
             txtIncludeCurved.Text = Loc.S("Formwork.Option.IncludeCurved");
             ChkIncludeCurved.ToolTip = Loc.S("Formwork.Option.IncludeCurved.Tip");
+            txtKeepEdited.Text = Loc.S("Formwork.Option.KeepEdited");
+            ChkKeepEdited.ToolTip = Loc.S("Formwork.Option.KeepEdited.Tip");
             txtIncludeLinks.Text = Loc.S("Formwork.Option.IncludeLinks");
 
             btnOK.Content = Loc.S("Common.Execute");
@@ -142,6 +144,7 @@ namespace Tools28.Commands.FormworkCalculator.Views
 
             ChkShowDeducted.IsChecked = s.ShowDeductedFaces;
             ChkIncludeCurved.IsChecked = s.IncludeCurvedFaces;
+            ChkKeepEdited.IsChecked = s.KeepEditedPanels;
             ChkIncludeLinks.IsChecked = s.IncludeLinkedModels;
         }
 
@@ -169,6 +172,7 @@ namespace Tools28.Commands.FormworkCalculator.Views
                 CreateSheet = ChkCreateSheet.IsChecked == true,
                 ShowDeductedFaces = ChkShowDeducted.IsChecked == true,
                 IncludeCurvedFaces = ChkIncludeCurved.IsChecked == true,
+                KeepEditedPanels = ChkKeepEdited.IsChecked == true,
                 IncludeLinkedModels = false,
             };
 

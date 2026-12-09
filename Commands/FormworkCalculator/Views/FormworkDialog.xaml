@@ -127,6 +127,9 @@
                 <CheckBox x:Name="ChkIncludeCurved" Margin="0,3" IsChecked="True">
                     <TextBlock x:Name="txtIncludeCurved" Text="R部分（曲面）も型枠を算出する"/>
                 </CheckBox>
+                <CheckBox x:Name="ChkKeepEdited" Margin="0,3" IsChecked="True">
+                    <TextBlock x:Name="txtKeepEdited" Text="手で寸法を変えた型枠は作り直さずに残す"/>
+                </CheckBox>
                 <CheckBox x:Name="ChkIncludeLinks" Margin="0,3" Visibility="Collapsed">
                     <TextBlock x:Name="txtIncludeLinks" Text="リンクモデルも対象に含める"/>
                 </CheckBox>

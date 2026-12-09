@@ -66,6 +66,10 @@ namespace Tools28.Commands.FormworkCalculator.Models
         // ダイアログのチェックで実行ごとに選ぶ。
         public bool IncludeCurvedFaces { get; set; } = true;
 
+        // 再実行時、手で寸法・位置を変えた型枠パネルを残すか。
+        // true: その型枠と同じ面の型枠は削除・作り直しをしない。false: すべて作り直す。
+        public bool KeepEditedPanels { get; set; } = true;
+
         public List<string> IncludedCategories { get; set; } = new List<string>
         {
             "StructuralColumns",

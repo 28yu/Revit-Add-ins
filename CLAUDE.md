@@ -46,7 +46,9 @@ string sheetName = string.Format(Loc.S("Sheet.NewSheetName", modelLang), sheetNu
   `FilterManager.ColorTypePrefix`（`梁天端色_` / `梁下端色_`：レベル差ごとの色を保存する塗潰し領域タイプ。`Commands/BeamCommon/BeamLevelColors.cs`）
 - `Commands/FormworkCalculator/` — `FormworkParameterManager.Param*` / `*Label`、
   `ScheduleCreator.ScheduleName`、`FormworkSheetCreator.SheetName`、`FormworkVisualizer.AnalysisViewName` 系、
-  ワークセット名 `28Tools_型枠`、非表示フィルタ `FormworkVisualizer.HideAllFilterName`（`28T_型枠_全非表示`）
+  ワークセット名 `28Tools_型枠`、非表示フィルタ `FormworkVisualizer.HideAllFilterName`（`28T_型枠_全非表示`）、
+  型枠パネルのファミリ名・パラメータ名 `FormworkPanelFamily.*`（`28T_型枠パネル_鉛直` / `28T_型枠パネル_水平` /
+  `28T_型枠_幅` / `28T_型枠_高さ` / `28T_型枠_奥行`）、面キー・手動編集の印 `FormworkParameterManager.ParamFaceKey` / `ParamEdited`
 - `Commands/FireProtection/` — `LegendManager.LegendViewName`、`FilledRegionCreator.TypePrefix`
 - `Commands/Room3DColor/` — `RoomColorLegendManager.TypePrefix`、DirectShape の識別マーカー、
   `RoomSolidGenerator.DefaultViewName` / `DefaultWorksetName` / `LegendViewName`（既定のビュー名・ワークセット名・凡例名）

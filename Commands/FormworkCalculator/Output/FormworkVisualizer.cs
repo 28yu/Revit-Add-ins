@@ -129,7 +129,10 @@ namespace Tools28.Commands.FormworkCalculator.Output
             // ソースビュー名が指定されている場合は、そのビュー由来の DirectShape のみ削除し、
             // 他のソースビューで作成した DirectShape はそのまま残す（[2] 機能）。
             // ソースビュー名が空 (互換モード) の場合は全 DirectShape を削除する（従来動作）。
-            CleanupExistingFormworkShapes(doc, sourceViewName);
+            // 「手で変えた型枠を残す」が ON なら、手動編集された型枠と同じ面の型枠は残し、
+            // その面には新しい型枠を作らない (keptFaceKeys で判定)。
+            var keptFaceKeys = CleanupExistingFormworkShapes(
+                doc, sourceViewName, settings?.KeepEditedPanels == true);
 
             if (!reusedView)
             {
@@ -395,6 +398,11 @@ namespace Tools28.Commands.FormworkCalculator.Output
 
             var registryForVisibility = result.SourceRegistry as Engine.ElementSourceRegistry;
 
+            // 長方形の型枠は、寸法を後から変えられる「型枠パネル」ファミリで作る
+            // (ファミリが読み込めなかった場合は null → 従来どおり DirectShape)
+            var panelPlacer = FormworkPanelPlacer.TryCreate(doc);
+            int skippedKeptFaces = 0;
+
             int skippedInvisible = 0;
             foreach (var er in result.ElementResults)
             {
@@ -486,6 +494,18 @@ namespace Tools28.Commands.FormworkCalculator.Output
                         (settings.ShowDeductedFaces && IsDeducted(fi.FaceType));
                     if (!visible) continue;
 
+                    // 面の識別キー (再実行時に、手で変えた型枠と同じ面かを見分ける)
+                    string faceKey = BuildFaceKey(er, fi);
+                    if (keptFaceKeys.Contains(faceKey))
+                    {
+                        // 手で変えた型枠を残した面: 新しく作らない。面積の合計補正で
+                        // 二重に数えないよう、この面の面積は割り当て済みとして扱う。
+                        if (fi.FaceType == FaceType.FormworkRequired)
+                            assignedAreaM2 += fi.EffectiveAreaM2 * areaScale;
+                        skippedKeptFaces++;
+                        continue;
+                    }
+
                     bool faceHasPartialContact =
                         fi.FaceType == FaceType.FormworkRequired && fi.PartialContacts.Count > 0;
 
@@ -576,18 +596,30 @@ namespace Tools28.Commands.FormworkCalculator.Output
                         double areaM2ThisDs = 0.0;
                         try
                         {
-                            var catOst = new ElementId(FormworkParameterManager.FormworkCategory);
-                            var ds = DirectShape.CreateElement(doc, catOst);
-                            ds.ApplicationId = "Tools28";
-                            ds.ApplicationDataId = "Formwork";
-                            if (curvedBundle != null)
-                                ds.SetShape(curvedBundle.Cast<GeometryObject>().ToList());
-                            else
-                                ds.SetShape(new GeometryObject[] { solid });
-
-                            if (typeId != null && typeId != ElementId.InvalidElementId)
+                            Element ds = null;
+                            // 型枠が必要な面で、形が長方形ならパネルファミリで作る
+                            if (panelPlacer != null && isFormworkRequired && curvedBundle == null)
                             {
-                                try { ds.SetTypeId(typeId); } catch { }
+                                XYZ facePoint = (fi.Face as PlanarFace)?.Origin;
+                                ds = panelPlacer.TryPlace(solid, fi.Normal, facePoint);
+                            }
+
+                            if (ds == null)
+                            {
+                                var catOst = new ElementId(FormworkParameterManager.FormworkCategory);
+                                var shape = DirectShape.CreateElement(doc, catOst);
+                                shape.ApplicationId = "Tools28";
+                                shape.ApplicationDataId = "Formwork";
+                                if (curvedBundle != null)
+                                    shape.SetShape(curvedBundle.Cast<GeometryObject>().ToList());
+                                else
+                                    shape.SetShape(new GeometryObject[] { solid });
+
+                                if (typeId != null && typeId != ElementId.InvalidElementId)
+                                {
+                                    try { shape.SetTypeId(typeId); } catch { }
+                                }
+                                ds = shape;
                             }
 
                             try
@@ -613,6 +645,7 @@ namespace Tools28.Commands.FormworkCalculator.Output
                                     faceHasPartialContact,
                                     sourceName: srcDisplay,
                                     sourceViewName: sourceViewName);
+                                FormworkParameterManager.SetFaceKey(ds, faceKey);
                                 areaM2ThisDs = areaM2;
                             }
                             catch { }
@@ -688,6 +721,9 @@ namespace Tools28.Commands.FormworkCalculator.Output
             }
 
             int formworkShapesCount = vr.CreatedShapeIds.Count;
+            FormworkDebugLog.Log(
+                $"  [Visual] panels placed={panelPlacer?.PlacedCount ?? 0} " +
+                $"(panelFamilyLoaded={panelPlacer != null}) keptFacesSkipped={skippedKeptFaces}");
             FormworkDebugLog.Log(
                 $"  [Visual] formwork DirectShapes created: {formworkShapesCount} " +
                 $"(elements={result.ElementResults.Count} skippedInvisible={skippedInvisible})");
@@ -1248,7 +1284,7 @@ namespace Tools28.Commands.FormworkCalculator.Output
             ElementId formworkMarkerParamId = null;
 
             var collector = new FilteredElementCollector(doc)
-                .OfClass(typeof(DirectShape))
+                .WhereElementIsNotElementType()
                 .WherePasses(new LogicalOrFilter(
                     new ElementCategoryFilter(FormworkParameterManager.FormworkCategory),
                     new ElementCategoryFilter(FormworkParameterManager.LegacyFormworkCategory)));
@@ -2447,14 +2483,16 @@ namespace Tools28.Commands.FormworkCalculator.Output
         /// （再実行時の累積を防ぐ）。MarkerValue / MarkerValueExcluded / 旧バージョンの
         /// "28Tools_Formwork_Steel" 等を全てカバーする。
         /// </summary>
-        internal static void CleanupExistingFormworkShapes(Document doc, string sourceViewNameFilter = null)
+        internal static HashSet<string> CleanupExistingFormworkShapes(
+            Document doc, string sourceViewNameFilter = null, bool keepEdited = false)
         {
+            var keptFaceKeys = new HashSet<string>();
             var toDelete = new List<ElementId>();
             int total = 0, taggedMatch = 0, untagged = 0, otherView = 0;
             // 新カテゴリ (FormworkCategory) と旧カテゴリ (LegacyFormworkCategory) の両方を走査。
             // 旧バージョンで作成された GenericModel DS も対象にしてマイグレーション。
             var collector = new FilteredElementCollector(doc)
-                .OfClass(typeof(DirectShape))
+                .WhereElementIsNotElementType()
                 .WherePasses(new LogicalOrFilter(
                     new ElementCategoryFilter(FormworkParameterManager.FormworkCategory),
                     new ElementCategoryFilter(FormworkParameterManager.LegacyFormworkCategory)));
@@ -2495,13 +2533,62 @@ namespace Tools28.Commands.FormworkCalculator.Output
                 }
                 catch { }
             }
+
+            // 手で寸法・位置を変えた型枠を残す: その型枠と同じ面 (面キーが同じ) の型枠は
+            // 編集していないピースも含めて削除しない。
+            int kept = 0;
+            if (keepEdited)
+            {
+                foreach (var id in toDelete)
+                {
+                    var e = doc.GetElement(id);
+                    if (!FormworkParameterManager.IsEdited(e)) continue;
+                    string fk = FormworkParameterManager.GetString(e, FormworkParameterManager.ParamFaceKey);
+                    if (!string.IsNullOrEmpty(fk)) keptFaceKeys.Add(fk);
+                }
+                if (keptFaceKeys.Count > 0)
+                {
+                    toDelete = toDelete.Where(id =>
+                    {
+                        string fk = FormworkParameterManager.GetString(
+                            doc.GetElement(id), FormworkParameterManager.ParamFaceKey);
+                        bool keep = !string.IsNullOrEmpty(fk) && keptFaceKeys.Contains(fk);
+                        if (keep) kept++;
+                        return !keep;
+                    }).ToList();
+                }
+            }
+
             foreach (var id in toDelete)
             {
                 try { doc.Delete(id); } catch { }
             }
             FormworkDebugLog.Log(
                 $"  [Visual] CleanupExistingFormworkShapes filter='{sourceViewNameFilter ?? "(all)"}' " +
-                $"total={total} match={taggedMatch} untagged={untagged} otherView={otherView} deleted={toDelete.Count}");
+                $"total={total} match={taggedMatch} untagged={untagged} otherView={otherView} " +
+                $"deleted={toDelete.Count} keptEdited={kept} keptFaces={keptFaceKeys.Count}");
+            return keptFaceKeys;
+        }
+
+        /// <summary>
+        /// 面の識別キー。元要素 (ソース名 + ID) と、面の外向き法線・面の中心位置 (mm 単位に丸め) から作る。
+        /// 同じモデルで再実行すれば同じ面は同じキーになる。
+        /// </summary>
+        private static string BuildFaceKey(ElementResult er, FaceClassifier.FaceInfo fi)
+        {
+            XYZ n = fi.Normal ?? XYZ.Zero;
+            XYZ c = null;
+            try
+            {
+                var bb = fi.Face.GetBoundingBox();
+                c = fi.Face.Evaluate((bb.Min + bb.Max) * 0.5);
+            }
+            catch { }
+            c = c ?? XYZ.Zero;
+            long Mm(double ft) => (long)Math.Round(ft * 304.8);
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "{0}|{1}|{2:F3},{3:F3},{4:F3}|{5},{6},{7}",
+                er.SourceName, er.ElementId, n.X, n.Y, n.Z, Mm(c.X), Mm(c.Y), Mm(c.Z));
         }
 
         /// <summary>
