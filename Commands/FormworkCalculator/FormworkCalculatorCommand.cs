@@ -190,6 +190,8 @@ namespace Tools28.Commands.FormworkCalculator
                 int totalShapesCreated = 0;
                 int totalPanelsCreated = 0;
                 bool panelFamilyReady = false;
+                int notPanelInclined = 0, notPanelNotRect = 0, notPanelRotated = 0,
+                    notPanelCurved = 0, notPanelOther = 0;
                 // 集計表IDをシート配置用に保持
                 var allMainScheduleIds = new List<ElementId>();
 
@@ -309,6 +311,11 @@ namespace Tools28.Commands.FormworkCalculator
                                     {
                                         totalPanelsCreated += v3d.PanelCount;
                                         panelFamilyReady |= v3d.PanelFamilyReady;
+                                        notPanelInclined += v3d.NotPanelInclined;
+                                        notPanelNotRect += v3d.NotPanelNotRect;
+                                        notPanelRotated += v3d.NotPanelRotated;
+                                        notPanelCurved += v3d.NotPanelCurved;
+                                        notPanelOther += v3d.NotPanelOther;
                                     }
                                     if (v3d?.AnalysisView != null)
                                     {
@@ -578,6 +585,10 @@ namespace Tools28.Commands.FormworkCalculator
                 {
                     if (totalPanelsCreated > 0)
                         summary += "\n" + string.Format(Loc.S("Formwork.PanelsCreated"), totalPanelsCreated);
+                    int notPanel = notPanelInclined + notPanelNotRect + notPanelRotated + notPanelCurved + notPanelOther;
+                    if (panelFamilyReady && notPanel > 0)
+                        summary += "\n" + string.Format(Loc.S("Formwork.NotPanelBreakdown"),
+                            notPanel, notPanelInclined, notPanelNotRect, notPanelRotated, notPanelCurved, notPanelOther);
                     else if (!panelFamilyReady)
                         summary += "\n" + string.Format(Loc.S("Formwork.PanelsFailed"),
                             string.IsNullOrEmpty(FormworkPanelFamily.LastFailure)

@@ -66,6 +66,8 @@ namespace Tools28.Commands.FormworkCalculator.Output
             // 寸法を変えられる型枠パネル (ファミリ) で作った数と、パネルの準備ができていたか
             public int PanelCount;
             public bool PanelFamilyReady;
+            // パネルにできなかった型枠の理由別の個数
+            public int NotPanelInclined, NotPanelNotRect, NotPanelRotated, NotPanelCurved, NotPanelOther;
         }
 
         private static readonly Dictionary<CategoryGroup, (byte R, byte G, byte B)> _categoryColors
@@ -601,6 +603,8 @@ namespace Tools28.Commands.FormworkCalculator.Output
                         {
                             Element ds = null;
                             // 型枠が必要な面で、形が長方形ならパネルファミリで作る
+                            if (panelPlacer != null && isFormworkRequired && curvedBundle != null)
+                                panelPlacer.SkippedCurved++;
                             if (panelPlacer != null && isFormworkRequired && curvedBundle == null)
                             {
                                 XYZ facePoint = (fi.Face as PlanarFace)?.Origin;
@@ -726,9 +730,19 @@ namespace Tools28.Commands.FormworkCalculator.Output
             int formworkShapesCount = vr.CreatedShapeIds.Count;
             vr.PanelCount = panelPlacer?.PlacedCount ?? 0;
             vr.PanelFamilyReady = panelPlacer != null;
+            if (panelPlacer != null)
+            {
+                vr.NotPanelInclined = panelPlacer.SkippedInclined;
+                vr.NotPanelNotRect = panelPlacer.SkippedNotRect;
+                vr.NotPanelRotated = panelPlacer.SkippedRotated;
+                vr.NotPanelCurved = panelPlacer.SkippedCurved;
+                vr.NotPanelOther = panelPlacer.SkippedOther;
+            }
             FormworkDebugLog.Log(
                 $"  [Visual] panels placed={panelPlacer?.PlacedCount ?? 0} " +
-                $"(panelFamilyLoaded={panelPlacer != null}) keptFacesSkipped={skippedKeptFaces}");
+                $"(panelFamilyLoaded={panelPlacer != null}) keptFacesSkipped={skippedKeptFaces} " +
+                $"notPanel: inclined={panelPlacer?.SkippedInclined} notRect={panelPlacer?.SkippedNotRect} " +
+                $"rotated={panelPlacer?.SkippedRotated} curved={panelPlacer?.SkippedCurved} other={panelPlacer?.SkippedOther}");
             FormworkDebugLog.Log(
                 $"  [Visual] formwork DirectShapes created: {formworkShapesCount} " +
                 $"(elements={result.ElementResults.Count} skippedInvisible={skippedInvisible})");

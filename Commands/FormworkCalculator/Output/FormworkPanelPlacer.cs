@@ -24,6 +24,13 @@ namespace Tools28.Commands.FormworkCalculator.Output
 
         internal int PlacedCount { get; private set; }
 
+        // パネルにできなかった型枠の理由別の個数 (完了メッセージ・ログで原因を示すため)
+        internal int SkippedInclined { get; private set; }   // 斜めの面
+        internal int SkippedNotRect { get; private set; }    // 長方形でない (L字・切り欠き・穴あき等)
+        internal int SkippedRotated { get; private set; }    // 長方形だが辺が水平/鉛直に沿っていない
+        internal int SkippedOther { get; private set; }      // 小さすぎる・配置失敗など
+        internal int SkippedCurved { get; set; }             // 曲面 (呼び出し側で数える)
+
         private FormworkPanelPlacer(Document doc, FamilySymbol v, FamilySymbol h, List<Level> levels)
         {
             _doc = doc; _vertical = v; _horizontal = h; _levels = levels;
@@ -62,12 +69,12 @@ namespace Tools28.Commands.FormworkCalculator.Output
             XYZ n = faceNormal.Normalize();
             bool vertical = Math.Abs(n.Z) < AxisTol;
             bool horizontal = Math.Abs(Math.Abs(n.Z) - 1) < AxisTol;
-            if (!vertical && !horizontal) return null;
+            if (!vertical && !horizontal) { SkippedInclined++; return null; }
             FamilySymbol symbol = vertical ? _vertical : _horizontal;
-            if (symbol == null) return null;
+            if (symbol == null) { SkippedOther++; return null; }
 
             List<XYZ> corners = GetRectangleCorners(piece, n);
-            if (corners == null) return null;
+            if (corners == null) { SkippedNotRect++; return null; }
 
             // 元の面の平面上に投影する (薄板は面から外側/内側に厚みを持つため)
             corners = corners.Select(p => p - n.Multiply((p - facePoint).DotProduct(n))).ToList();
@@ -83,7 +90,7 @@ namespace Tools28.Commands.FormworkCalculator.Output
             {
                 XYZ e = corners[1] - corners[0];
                 u = new XYZ(e.X, e.Y, 0);
-                if (u.GetLength() < 1e-9) return null;
+                if (u.GetLength() < 1e-9) { SkippedOther++; return null; }
                 u = u.Normalize();
                 v = XYZ.BasisZ.CrossProduct(u);
             }
@@ -93,13 +100,13 @@ namespace Tools28.Commands.FormworkCalculator.Output
             {
                 XYZ e = (corners[(i + 1) % 4] - corners[i]).Normalize();
                 if (Math.Abs(Math.Abs(e.DotProduct(u)) - 1) > AxisTol &&
-                    Math.Abs(Math.Abs(e.DotProduct(v)) - 1) > AxisTol) return null;
+                    Math.Abs(Math.Abs(e.DotProduct(v)) - 1) > AxisTol) { SkippedRotated++; return null; }
             }
 
             double minU = corners.Min(p => p.DotProduct(u)), maxU = corners.Max(p => p.DotProduct(u));
             double minV = corners.Min(p => p.DotProduct(v)), maxV = corners.Max(p => p.DotProduct(v));
             double width = maxU - minU, second = maxV - minV;
-            if (width < MinSize || second < MinSize) return null;
+            if (width < MinSize || second < MinSize) { SkippedOther++; return null; }
 
             XYZ p0 = corners[0];
             XYZ origin = p0 + u.Multiply(minU - p0.DotProduct(u)) + v.Multiply(minV - p0.DotProduct(v));
@@ -112,7 +119,7 @@ namespace Tools28.Commands.FormworkCalculator.Output
                 Level level = PickLevel(z);
                 var inst = _doc.Create.NewFamilyInstance(
                     new XYZ(origin.X, origin.Y, level.Elevation), symbol, level, StructuralType.NonStructural);
-                if (inst == null) return null;
+                if (inst == null) { SkippedOther++; return null; }
 
                 SetOffsetFromLevel(inst, z - level.Elevation);
                 SetLength(inst, FormworkPanelFamily.ParamWidth, width);
@@ -132,6 +139,7 @@ namespace Tools28.Commands.FormworkCalculator.Output
             catch (Exception ex)
             {
                 FormworkDebugLog.Log($"  [Panel] place EX: {ex.Message}");
+                SkippedOther++;
                 return null;
             }
         }

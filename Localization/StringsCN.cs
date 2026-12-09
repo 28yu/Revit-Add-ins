@@ -560,6 +560,7 @@ namespace Tools28.Localization
             { "Formwork.Txn.PanelFamily", "载入模板面板族" },
             { "Formwork.PanelsCreated", "其中可修改尺寸的模板面板: {0} 个" },
             { "Formwork.PanelsFailed", "无法创建模板面板族（可修改尺寸的模板），所有模板均以固定形状创建。\n原因: {0}" },
+            { "Formwork.NotPanelBreakdown", "无法修改尺寸的模板: {0} 个（倾斜面 {1} / 非矩形 {2} / 边不水平或不竖直 {3} / 曲面 {4} / 其他 {5}）" },
             { "Formwork.PanelsNone", "模板面板: 0 个（没有矩形的竖直/水平模板）" },
             { "Formwork.Option.IncludeCurved.Tip", "圆形洞口内侧、曲面墙、体量曲面等也计入模板。取消勾选时，除柱以外的曲面将作为无需模板排除（柱的曲面始终计算）。" },
             { "Formwork.NeedZoneParam", "要按施工区分组时，请输入施工区参数名称。" },

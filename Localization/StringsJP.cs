@@ -560,6 +560,7 @@ namespace Tools28.Localization
             { "Formwork.Txn.PanelFamily", "型枠パネルファミリの読み込み" },
             { "Formwork.PanelsCreated", "うち寸法を変えられる型枠パネル: {0} 個" },
             { "Formwork.PanelsFailed", "型枠パネル（寸法を変えられる型枠）のファミリを作れなかったため、すべて従来の形で作成しました。\n理由: {0}" },
+            { "Formwork.NotPanelBreakdown", "寸法を変えられない型枠: {0} 個（斜めの面 {1} / 長方形でない {2} / 辺が水平・鉛直でない {3} / 曲面 {4} / その他 {5}）" },
             { "Formwork.PanelsNone", "型枠パネル: 0 個（長方形で鉛直・水平の型枠がありませんでした）" },
             { "Formwork.Option.IncludeCurved.Tip", "円形開口の内面・曲面の壁・マスの曲面なども型枠として数えます。外すと、柱以外の曲面は型枠不要として除外します（柱の曲面は常に算出）。" },
             { "Formwork.NeedZoneParam", "工区別集計を有効にする場合は、工区パラメータ名を入力してください。" },

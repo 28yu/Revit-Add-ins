@@ -561,6 +561,7 @@ namespace Tools28.Localization
             { "Formwork.Txn.PanelFamily", "Load formwork panel families" },
             { "Formwork.PanelsCreated", "Of which editable formwork panels: {0}" },
             { "Formwork.PanelsFailed", "The formwork panel family (editable formwork) could not be created, so all formwork was created as fixed shapes.\nReason: {0}" },
+            { "Formwork.NotPanelBreakdown", "Formwork that cannot be resized: {0} (inclined {1} / not rectangular {2} / edges not horizontal/vertical {3} / curved {4} / other {5})" },
             { "Formwork.PanelsNone", "Formwork panels: 0 (no rectangular vertical/horizontal formwork)" },
             { "Formwork.Option.IncludeCurved.Tip", "Curved faces such as circular opening sides, curved walls and curved mass faces are counted as formwork. When unchecked, curved faces other than columns are excluded (curved column faces are always calculated)." },
             { "Formwork.NeedZoneParam", "Please enter the zone parameter name to enable grouping by zone." },
