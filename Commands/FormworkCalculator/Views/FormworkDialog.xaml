@@ -125,7 +125,7 @@
                     <TextBlock x:Name="txtShowDeducted" Text="控除面も表示する"/>
                 </CheckBox>
                 <CheckBox x:Name="ChkIncludeCurved" Margin="0,3" IsChecked="True">
-                    <TextBlock x:Name="txtIncludeCurved" Text="R部分（曲面）も型枠を算出する"/>
+                    <TextBlock x:Name="txtIncludeCurved" Text="平面的なR（平面図で曲がる面）も型枠を算出する"/>
                 </CheckBox>
                 <CheckBox x:Name="ChkKeepEdited" Margin="0,3" IsChecked="True">
                     <TextBlock x:Name="txtKeepEdited" Text="手で寸法を変えた型枠は作り直さずに残す"/>

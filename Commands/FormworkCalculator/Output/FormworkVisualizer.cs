@@ -647,8 +647,11 @@ namespace Tools28.Commands.FormworkCalculator.Output
                                 string filterKey = IsDeducted(fi.FaceType) ? "控除面" : key;
                                 string srcDisplay = er.SourceName == ElementSourceRegistry.HostSourceName
                                     ? hostDisplayName : er.SourceName;
+                                // R (曲面) の型枠は集計表で別の行に分けるため、部位名の後ろに印を付ける
+                                string partLabel = (fi.Face == null || fi.Face is PlanarFace)
+                                    ? catLabel : catLabel + CurvedPartSuffix;
                                 FormworkParameterManager.SetInstanceValues(
-                                    ds, catLabel, levelName, filterKey, areaM2,
+                                    ds, partLabel, levelName, filterKey, areaM2,
                                     faceHasPartialContact,
                                     sourceName: srcDisplay,
                                     sourceViewName: sourceViewName);
@@ -2757,6 +2760,9 @@ namespace Tools28.Commands.FormworkCalculator.Output
         /// 曲面を三角形に分割し、三角形ごとに面の外側へ薄く押し出した三角柱を作る。
         /// 1 つの DirectShape にまとめて表示するため、ソリッドのリストを返す。
         /// </summary>
+        /// <summary>R (曲面) の型枠の部位名に付ける印。例: 「壁」→「壁(R)」。</summary>
+        internal const string CurvedPartSuffix = "(R)";
+
         private static List<Solid> CreateCurvedFacePrisms(FaceClassifier.FaceInfo fi)
         {
             var result = new List<Solid>();

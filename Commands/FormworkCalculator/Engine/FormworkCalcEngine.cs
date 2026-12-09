@@ -894,9 +894,9 @@ namespace Tools28.Commands.FormworkCalculator.Engine
             var catGroupForCurve = ElementCollector.ToCategoryGroup(elem);
             if (catGroupForCurve != CategoryGroup.Column)
             {
-                // R部分 (曲面) を算出するかはダイアログのチェックで選ぶ。OFF のときだけ曲面を除外する
-                if (_settings?.IncludeCurvedFaces != true)
-                    ExcludeCurvedFormworkFaces(elem, faceInfos);
+                // 断面的な R (上下方向に曲がる面) は常に除外。平面的な R (水平方向に曲がる面) は
+                // ダイアログのチェックで算出するか選ぶ
+                ExcludeCurvedFormworkFaces(elem, faceInfos, _settings?.IncludeCurvedFaces == true);
                 // 直径 ≤300mm の小さな穴 (例: 配管スリーブ) は型枠に穴をあけず
                 // そのまま塞いで施工する。穴分の面積を fi.Area に加算する。
                 FillSmallHolesInFormworkFaces(elem, faceInfos);
@@ -1044,7 +1044,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
         /// </summary>
         private static void ExcludeCurvedFormworkFaces(
             Element elem,
-            List<FaceClassifier.FaceInfo> faceInfos)
+            List<FaceClassifier.FaceInfo> faceInfos,
+            bool keepPlanCurves)
         {
             if (faceInfos == null || faceInfos.Count == 0) return;
 
@@ -1056,6 +1057,9 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 if (fi.FaceType != FaceType.FormworkRequired) continue;
                 // 平面はそのまま (型枠必要)
                 if (fi.Face is PlanarFace) continue;
+                // 平面的な R (法線がどこでも水平 = 平面図で見て曲がっている面) は
+                // オプション ON のとき残す。断面的な R (法線が上下に傾く面) は常に除外。
+                if (keepPlanCurves && IsPlanCurvedFace(fi.Face)) continue;
 
                 // それ以外の Face (CylindricalFace, ConicalFace, RevolvedFace,
                 // HermiteFace, RuledFace 等) は曲面とみなし型枠不要に降格する。
@@ -1071,6 +1075,41 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 FormworkDebugLog.Log(
                     $"  [CurvedFaceExclude] E{elem.Id.IntValue()} excluded {excluded} curved face(s), " +
                     $"area={excludedAreaM2:F2}m²");
+            }
+        }
+
+        /// <summary>
+        /// 曲面が「平面的な R」か判定する。面の上の点を格子状に調べ、どの点でも法線が
+        /// 水平 (Z 成分がほぼ 0) なら平面的な R (例: 平面で円弧を描く壁・円柱の側面)。
+        /// 1 点でも法線が上下に傾いていれば断面的な R (例: ハンチ・ドーム・面取りの R)。
+        /// </summary>
+        internal static bool IsPlanCurvedFace(Face face)
+        {
+            if (face == null || face is PlanarFace) return false;
+            try
+            {
+                BoundingBoxUV bb = face.GetBoundingBox();
+                const int n = 6;
+                int tested = 0;
+                for (int i = 0; i <= n; i++)
+                {
+                    for (int j = 0; j <= n; j++)
+                    {
+                        var uv = new UV(
+                            bb.Min.U + (bb.Max.U - bb.Min.U) * i / n,
+                            bb.Min.V + (bb.Max.V - bb.Min.V) * j / n);
+                        if (!face.IsInside(uv)) continue;
+                        XYZ nrm = face.ComputeNormal(uv);
+                        if (nrm == null || nrm.GetLength() < 1e-9) continue;
+                        tested++;
+                        if (Math.Abs(nrm.Normalize().Z) > 0.02) return false;
+                    }
+                }
+                return tested > 0;
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -1443,9 +1482,8 @@ namespace Tools28.Commands.FormworkCalculator.Engine
                 var catGroupForCurve = ElementCollector.ToCategoryGroup(elem);
                 if (catGroupForCurve != CategoryGroup.Column)
                 {
-                    // R部分 (曲面) を算出するかはダイアログのチェックで選ぶ。OFF のときだけ曲面を除外する
-                    if (settings?.IncludeCurvedFaces != true)
-                        ExcludeCurvedFormworkFaces(elem, faces);
+                    // 断面的な R は常に除外。平面的な R はダイアログのチェックで選ぶ
+                    ExcludeCurvedFormworkFaces(elem, faces, settings?.IncludeCurvedFaces == true);
                     // 小さな穴塞ぎ (ClassifyElementFaces と同じロジック)
                     FillSmallHolesInFormworkFaces(elem, faces);
                 }
