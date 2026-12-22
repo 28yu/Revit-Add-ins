@@ -123,6 +123,10 @@
     <Resource Include="Resources\Icons\generic_model_merge_16.png" />
     <Resource Include="Resources\Icons\duplicate_instance.png" />
     <Resource Include="Resources\Icons\duplicate_instance_16.png" />
+    <Resource Include="Resources\Icons\floor_join.png" />
+    <Resource Include="Resources\Icons\floor_join_16.png" />
+    <Resource Include="Resources\Icons\floor_seam.png" />
+    <Resource Include="Resources\Icons\floor_seam_16.png" />
     <Resource Include="Resources\Icons\realtime_render.png" />
     <Resource Include="Resources\Icons\realtime_render_16.png" />
   </ItemGroup>

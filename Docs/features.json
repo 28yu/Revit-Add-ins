@@ -304,6 +304,30 @@
       }
     },
     {
+      "id": "FloorJoin",
+      "category": "model",
+      "icon": "icons/features/floor_join.png",
+      "manual": "Features/FloorJoin.md",
+      "added_in": "2.9",
+      "names": {
+        "ja": "床の一斉結合（隣り合う床をまとめて結合・解除）",
+        "en": "Join Floors (Join or Unjoin Adjacent Floors at Once)",
+        "zh": "楼板批量连接（批量连接或取消连接相邻楼板）"
+      }
+    },
+    {
+      "id": "FloorSeamHide",
+      "category": "model",
+      "icon": "icons/features/floor_seam.png",
+      "manual": "Features/FloorSeamHide.md",
+      "added_in": "2.9",
+      "names": {
+        "ja": "床の境目消し（平面ビューで隣り合う床の境目の線を消す）",
+        "en": "Hide Floor Seams (Hide Lines Between Adjacent Floors in Plan Views)",
+        "zh": "隐藏楼板接缝（在平面视图中隐藏相邻楼板的接缝线）"
+      }
+    },
+    {
       "id": "RealtimeRender",
       "category": "render",
       "icon": "icons/features/realtime_render.png",

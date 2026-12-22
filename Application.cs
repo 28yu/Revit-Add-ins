@@ -44,6 +44,8 @@ namespace Tools28
             { "Formwork", "Ribbon.Formwork" },
             { "GenericModelMerge", "Ribbon.GmMerge" },
             { "DuplicateInstance", "Ribbon.DupInst" },
+            { "FloorJoin", "Ribbon.FloorJoin" },
+            { "FloorSeamHide", "Ribbon.FloorSeam" },
             { "RealtimeRender", "Ribbon.RtRender" },
             { "ExcelExport", "Ribbon.Excel.Export" },
             { "ExcelImport", "Ribbon.Excel.Import" },
@@ -79,6 +81,8 @@ namespace Tools28
             { "Formwork", "Ribbon.Formwork.Tip" },
             { "GenericModelMerge", "Ribbon.GmMerge.Tip" },
             { "DuplicateInstance", "Ribbon.DupInst.Tip" },
+            { "FloorJoin", "Ribbon.FloorJoin.Tip" },
+            { "FloorSeamHide", "Ribbon.FloorSeam.Tip" },
             { "RealtimeRender", "Ribbon.RtRender.Tip" },
             { "ExcelExport", "Ribbon.Excel.Export.Tip" },
             { "ExcelImport", "Ribbon.Excel.Import.Tip" },
@@ -492,6 +496,18 @@ namespace Tools28
             dupData.Image = LoadImage("duplicate_instance_16.png");
             dupData.LargeImage = LoadImage("duplicate_instance.png");
             AddButton(panel, dupData);
+
+            var floorJoinData = new PushButtonData("FloorJoin", Loc.S("Ribbon.FloorJoin"), assemblyPath, "Tools28.Commands.FloorSeam.FloorJoinCommand");
+            floorJoinData.ToolTip = Loc.S("Ribbon.FloorJoin.Tip");
+            floorJoinData.Image = LoadImage("floor_join_16.png");
+            floorJoinData.LargeImage = LoadImage("floor_join.png");
+            AddButton(panel, floorJoinData);
+
+            var floorSeamData = new PushButtonData("FloorSeamHide", Loc.S("Ribbon.FloorSeam"), assemblyPath, "Tools28.Commands.FloorSeam.FloorSeamHideCommand");
+            floorSeamData.ToolTip = Loc.S("Ribbon.FloorSeam.Tip");
+            floorSeamData.Image = LoadImage("floor_seam_16.png");
+            floorSeamData.LargeImage = LoadImage("floor_seam.png");
+            AddButton(panel, floorSeamData);
         }
 
         private void CreateRenderPanel(UIControlledApplication application, string tabName, string assemblyPath)

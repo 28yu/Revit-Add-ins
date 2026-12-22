@@ -1,0 +1,31 @@
+<Window x:Class="Tools28.Commands.FloorSeam.FloorSeamDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        SizeToContent="Height"
+        Width="430"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize">
+    <StackPanel Margin="15">
+        <GroupBox x:Name="grpScope" Padding="10">
+            <StackPanel>
+                <RadioButton x:Name="rbView" GroupName="Scope" Margin="0,4"/>
+                <RadioButton x:Name="rbSelection" GroupName="Scope" Margin="0,4"/>
+            </StackPanel>
+        </GroupBox>
+
+        <GroupBox x:Name="grpOption" Padding="10" Margin="0,12,0,0">
+            <StackPanel>
+                <CheckBox x:Name="chkStep" Margin="0,4"/>
+                <CheckBox x:Name="chkMaterial" Margin="0,4"/>
+            </StackPanel>
+        </GroupBox>
+
+        <TextBlock x:Name="txtNote" TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,12,0,0"/>
+
+        <DockPanel Margin="0,16,0,0" LastChildFill="False">
+            <Button x:Name="btnUndo" DockPanel.Dock="Left" MinWidth="110" Height="28" Padding="8,0" Click="BtnUndo_Click"/>
+            <Button x:Name="btnCancel" DockPanel.Dock="Right" Width="85" Height="28" IsCancel="True"/>
+            <Button x:Name="btnRun" DockPanel.Dock="Right" MinWidth="100" Height="28" Padding="8,0" Margin="0,0,8,0" IsDefault="True" Click="BtnRun_Click"/>
+        </DockPanel>
+    </StackPanel>
+</Window>

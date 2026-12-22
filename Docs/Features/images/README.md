@@ -57,3 +57,7 @@ Revit Peeler（revitpeeler.com）の書き方を参考にしています。
 | PrintHiddenText（印刷しないテキスト） | `01-type-name.png` | タイププロパティでタイプ名に「非表示」を入れたところ（名前を赤枠） |
 | | `02-result.png` | 左に Revit の画面（テキストが見える）、右に出力した PDF（テキストが無い）を並べたもの |
 | | `03-toggle.png` | リボン「設定」パネルの「印刷非表示 ON」を赤枠 |
+| FloorJoin（床の一斉結合） | `00-result.png` | 結合の前後の床（境目の違いが分かるように） |
+| | `01-dialog.png` | 設定画面。対象の選択と「結合する」を赤枠 |
+| FloorSeamHide（床の境目消し） | `00-result.png` | 同じ平面図の「使う前／使った後」を左右に並べたもの |
+| | `01-dialog.png` | 設定画面。対象の選択と「境目を消す」を赤枠 |
