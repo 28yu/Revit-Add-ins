@@ -32,6 +32,9 @@ static const uint32_t kLocalDownSpv[] =    // ローカルトーンマッピン�
 static const uint32_t kLocalBlurSpv[] =    // ローカルトーンマッピング: 大まかな明るさを、明るさの境目を守りながらぼかす
 #include "localexp_blur.spv.inc"
     ;
+static const uint32_t kBloomBlurSpv[] =    // まぶしい所のにじみをぼかす
+#include "bloom_blur.spv.inc"
+    ;
 static const uint32_t kOverlaySpv[] =      // 操作の案内を重ねる
 #include "overlay.spv.inc"
     ;
@@ -50,6 +53,8 @@ namespace {
 const int kAtrousIterations = 5;           // 平均する回数（間隔 1, 2, 4, 8, 16 画素）
 const float kMovingHistoryAlpha = 0.2f;    // 動いている間、今回の結果を混ぜる最小の割合（= 最大 5 フレーム分を重ねる。多いと残像になる）
 const float kMaxHistory = 65536.0f;        // 止まっている間に重ねる回数の上限
+
+const float kBloomStrength = 0.05f;        // まぶしい所のにじみの強さ（控えめ。窓の外の空で室内が白っぽくならない程度）
 
 struct PathTracePush {
     float camPos[4];
@@ -83,10 +88,18 @@ struct CompositePush {
     float strength;  // ローカルトーンマッピングの強さ（0 = 使わない）
     float brightIn;  // 明るい所（上位 5%）が平均から何段上か
     float brightOut; // それを何段上に収めるか
+    float bloom;     // まぶしい所のにじみの強さ
 };
 
 struct LocalDownPush {
     uint32_t background;
+    float exposure;    // まぶしい所（にじみの元）を取り出すのに使う
+    float bloomStart;  // これより明るい所をまぶしいとみなす
+};
+
+struct BloomPush {
+    int32_t dir[2];
+    int32_t wrapX;  // 1 = 左右の端がつながっている（360°の画像）
 };
 
 struct LocalBlurPush {
@@ -95,7 +108,8 @@ struct LocalBlurPush {
 
 struct SkyPush {
     float sunDir[4];
-    float params[4];  // 空の明るさ, 始める行, 行の数
+    float params[4];  // 空の明るさ, 雲の中を進む細かさ（1 = 仕上げ、大きいほど粗い）, 未使用, 雲の量
+    int32_t tile[4];  // 描き始める位置 x, y と大きさ
 };
 
 struct OverlayPush {
@@ -388,53 +402,140 @@ void Renderer::init(VkContext& ctx, const Scene& scene, uint32_t glassStart, con
     exposure_ = ctx.createBuffer(sizeof(ExposureData), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     memset(exposure_.mapped, 0, sizeof(ExposureData));
-    // 空と雲の画像（横 = 方位、縦 = 高度。縦は横の 1/4）
-    skyImage_ = ctx.createImage(skyWidth_, skyWidth_ / 4, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT);
+    // 空と雲の画像（横 = 方位、縦 = 高度。縦は横の 1/4）。すぐ出す粗い絵と、仕上げの細かい絵の 2 枚。
+    // GPU のメモリが少ない・遅い GPU では、仕上げも今までの細かさ（4096）にとどめる（8192 は 1 枚で約 130 MB）
+    skyWidth_ = std::min(skyWidth_, ctx.properties.limits.maxImageDimension2D);
+    if (skyWidth_ > 4096 && (!hardwareRt_ || ctx.deviceLocalBytes < (7ull << 29))) skyWidth_ = 4096;
+    const uint32_t draftWidth = std::min(skyWidth_, kSkyDraftWidth);
+    sky_[0] = ctx.createImage(draftWidth, draftWidth / 4, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT);
+    sky_[1] = ctx.createImage(skyWidth_, skyWidth_ / 4, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT);
+    VkCommandBuffer prep = ctx.beginOneShot();
+    for (Image& img : sky_)
+        transitionImage(prep, img.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    ctx.endOneShot(prep);
     // 空と地面の明るさの地図: 行の累積 64 + 列の累積 64×64 + マスの割合 64×64（shaders/sky_cdf.comp）
     skyDist_ = ctx.createBuffer((64 + 2 * 64 * 64) * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     uploadScene(scene, glassStart, bvh);
     createPasses();
-    computeSky();
+    for (int i = 0; i < 2; ++i) {
+        writeSet(ctx.device, skyPass_.sets[i], {{0, sky_[i].view}});
+        writeSet(ctx.device, skyCdfPass_.sets[i], {{0, sky_[i].view}, {1, {}, skyDist_.buffer}});
+    }
 }
 
-void Renderer::computeSky() {
+// --- 空 -----------------------------------------------------------------------------
+// 空の画像は、太陽・雲の量が変わったときだけ描き直す（record の最初に、前に描いたときの条件と比べる）。
+// 細かい雲は計算に時間がかかるので、ウィンドウではまず粗い絵をすぐ出し、細かい絵は 1 フレームに数ミリ秒ずつ描き足して、
+// できたら差し替える（描画も時間帯のつまみも止まらない）。画像だけ作るとき・書き出しのときは、最初から細かい絵を使う
+
+Renderer::SkyKey Renderer::currentSkyKey() const {
+    return {sunDir_.x, sunDir_.y, sunDir_.z, effectiveSun(), effectiveSky(), cloudAmount_};
+}
+
+uint32_t Renderer::skyTileCount(int which) const {
+    return ((sky_[which].width + kSkyTileW - 1) / kSkyTileW) * ((sky_[which].height + kSkyTileH - 1) / kSkyTileH);
+}
+
+// 空の画像 which のタイルを first から count 枚描いて、終わるまで待つ。かかった時間（ミリ秒）を返す
+double Renderer::drawSkyTiles(int which, uint32_t first, uint32_t count) {
     auto start = std::chrono::steady_clock::now();
-    writeSet(ctx_->device, skyPass_.sets[0], {{0, skyImage_.view}});
-    const uint32_t w = skyImage_.width, h = skyImage_.height;
-    // 1 回の計算が長いと Windows が GPU を止めてしまう（2 秒）ので、少しずつ分けて計算する
-    const uint32_t rowsPerChunk = std::max(8u, (1u << 18) / w);
-    for (uint32_t row = 0; row < h; row += rowsPerChunk) {
-        VkCommandBuffer cmd = ctx_->beginOneShot();
-        if (row == 0)
-            transitionImage(cmd, skyImage_.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
-                            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-        uint32_t rows = std::min(rowsPerChunk, h - row);
-        SkyPush sp{{sunDir_.x, sunDir_.y, sunDir_.z, effectiveSun()}, {effectiveSky(), static_cast<float>(row), static_cast<float>(rows), cloudAmount_}};
-        dispatch(cmd, skyPass_, 0, &sp, sizeof(sp), w, rows);
-        ctx_->endOneShot(cmd);
+    const uint32_t cols = (sky_[which].width + kSkyTileW - 1) / kSkyTileW;
+    VkCommandBuffer cmd = ctx_->beginOneShot();
+    for (uint32_t i = first; i < first + count; ++i) {
+        SkyPush sp{{sunDir_.x, sunDir_.y, sunDir_.z, effectiveSun()},
+                   {effectiveSky(), which == 0 ? kSkyDraftStep : 1.0f, 0.0f, cloudAmount_},
+                   {static_cast<int32_t>(i % cols * kSkyTileW), static_cast<int32_t>(i / cols * kSkyTileH),
+                    static_cast<int32_t>(kSkyTileW), static_cast<int32_t>(kSkyTileH)}};
+        dispatch(cmd, skyPass_, static_cast<uint32_t>(which), &sp, sizeof(sp), kSkyTileW, kSkyTileH);
     }
-    // 空と地面の明るさの地図を作り直す（1 つのまとまりで計算する小さな処理）。
+    ctx_->endOneShot(cmd);
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+// 残りを全部描く。1 回の計算が長いと Windows が GPU を止めてしまう（2 秒）ので、かかった時間を見ながら少しずつ分けて送る
+void Renderer::drawSkyAll(int which, uint32_t first) {
+    const uint32_t total = skyTileCount(which);
+    uint32_t n = 1;
+    double sum = 0;
+    for (uint32_t i = first; i < total;) {
+        n = std::min(n, total - i);
+        double ms = drawSkyTiles(which, i, n);
+        i += n;
+        sum += ms;
+        n = std::max(1u, std::min(n * 4, static_cast<uint32_t>(n * 100.0 / std::max(ms, 0.01))));
+    }
+    logInfo("Sky computed: %ux%u in %.0f ms", sky_[which].width, sky_[which].height, sum);
+}
+
+// 描けた空の画像 which を使い始める（空と地面の明るさの地図も作り直す）
+void Renderer::useSky(int which) {
     // 地面の明るさはおおよそでよい（狙う割合を決めるだけ）: 地面の色 × (太陽の高さに応じた直射 + 空の光)
     float sunZ = std::max(sunDir_.z, 0.0f);
     float low = std::min(sunZ / 0.3f, 1.0f);
     float groundLum = 0.4f * (effectiveSun() * sunZ * (0.3f + 0.7f * low * low * (3.0f - 2.0f * low)) + effectiveSky() * 0.8f);
-    writeSet(ctx_->device, skyCdfPass_.sets[0], {{0, skyImage_.view}, {1, {}, skyDist_.buffer}});
     VkCommandBuffer cmd = ctx_->beginOneShot();
     computeBarrier(cmd);
-    dispatch(cmd, skyCdfPass_, 0, &groundLum, sizeof(groundLum), 8, 8);
+    dispatch(cmd, skyCdfPass_, static_cast<uint32_t>(which), &groundLum, sizeof(groundLum), 8, 8);
     ctx_->endOneShot(cmd);
-    skySun_ = sunDir_;
-    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    logInfo("Sky computed: %ux%u in %.0f ms", w, h, ms);
+    skyActive_ = which;
+    // 命令は毎回終わるまで待っているので、ここで光の計算の入力を差し替えてよい
+    for (VkDescriptorSet set : pathTrace_.sets) writeSet(ctx_->device, set, {{13, sky_[which].view}});
+}
+
+void Renderer::updateSky(bool cameraMoving) {
+    const SkyKey key = currentSkyKey();
+    if (!skyDrawn_ || !(key == skyKey_)) {
+        skyKey_ = key;
+        skyDrawn_ = true;
+        const int which = progressiveSky_ ? 0 : 1;
+        drawSkyAll(which, 0);
+        useSky(which);
+        skyNextTile_ = progressiveSky_ ? 0 : skyTileCount(1);
+        skyTilesPerFrame_ = 1;
+        skyRefineMs_ = 0;
+        skyRefineFrames_ = 0;
+        resetHistory_ = true;
+        return;
+    }
+    if (skyActive_ == 1) return;
+    const uint32_t total = skyTileCount(1);
+    if (skyNextTile_ < total) {
+        // 動いている間は軽さを優先して少しだけ、止まっている間は少し多めに描き足す
+        const double budgetMs = cameraMoving ? 3.0 : 8.0;
+        const uint32_t n = std::min(skyTilesPerFrame_, total - skyNextTile_);
+        double ms = drawSkyTiles(1, skyNextTile_, n);
+        skyNextTile_ += n;
+        skyRefineMs_ += ms;
+        ++skyRefineFrames_;
+        skyTilesPerFrame_ = std::max(1u, std::min(n * 2, static_cast<uint32_t>(n * budgetMs / std::max(ms, 0.01))));
+    }
+    if (skyNextTile_ >= total) {
+        useSky(1);
+        skySwapped_ = true;  // 今までの絵を捨てずに、なめらかに移る
+        logInfo("Sky refined: %ux%u in %.0f ms over %u frames", sky_[1].width, sky_[1].height, skyRefineMs_, skyRefineFrames_);
+    }
+}
+
+void Renderer::finishSky() {
+    if (!skyDrawn_ || !(currentSkyKey() == skyKey_)) {
+        const bool progressive = progressiveSky_;
+        progressiveSky_ = false;
+        updateSky(false);
+        progressiveSky_ = progressive;
+    } else if (skyActive_ != 1) {
+        drawSkyAll(1, skyNextTile_);
+        skyNextTile_ = skyTileCount(1);
+        useSky(1);
+        resetHistory_ = true;
+    }
 }
 
 void Renderer::reloadScene(const Scene& scene, uint32_t glassStart, const Bvh& bvh) {
     vkDeviceWaitIdle(ctx_->device);
     destroyScene();
     uploadScene(scene, glassStart, bvh);
-    // 太陽の向きが変わったときだけ、空を描き直す
-    if (std::fabs(sunDir_.x - skySun_.x) + std::fabs(sunDir_.y - skySun_.y) + std::fabs(sunDir_.z - skySun_.z) > 1e-5f) computeSky();
     if (output_.view) writeDescriptors();
     resetHistory_ = true;
 }
@@ -805,14 +906,15 @@ void Renderer::createPasses() {
     for (uint32_t i = 0; i < 5; ++i) atrous.push_back({i, IMG});
     atrous_ = createPass(dev, atrous, 4, sizeof(AtrousPush), kAtrousSpv, sizeof(kAtrousSpv), "atrous");
 
-    localDown_ = createPass(dev, {{0, IMG}, {1, IMG}, {2, IMG}, {3, BUF}}, 2, sizeof(LocalDownPush), kLocalDownSpv,
+    localDown_ = createPass(dev, {{0, IMG}, {1, IMG}, {2, IMG}, {3, BUF}, {4, IMG}}, 2, sizeof(LocalDownPush), kLocalDownSpv,
                             sizeof(kLocalDownSpv), "local exposure (down)");
     localBlur_ = createPass(dev, {{0, IMG}, {1, IMG}}, 2, sizeof(LocalBlurPush), kLocalBlurSpv, sizeof(kLocalBlurSpv),
                             "local exposure (blur)");
-    composite_ = createPass(dev, {{0, IMG}, {1, IMG}, {2, IMG}, {3, IMG}, {4, IMG}}, 2, sizeof(CompositePush),
+    bloomBlur_ = createPass(dev, {{0, IMG}, {1, IMG}}, 2, sizeof(BloomPush), kBloomBlurSpv, sizeof(kBloomBlurSpv), "bloom blur");
+    composite_ = createPass(dev, {{0, IMG}, {1, IMG}, {2, IMG}, {3, IMG}, {4, IMG}, {5, IMG}}, 2, sizeof(CompositePush),
                             kCompositeSpv, sizeof(kCompositeSpv), "composite");
-    skyPass_ = createPass(dev, {{0, IMG}}, 1, sizeof(SkyPush), kSkySpv, sizeof(kSkySpv), "sky");
-    skyCdfPass_ = createPass(dev, {{0, IMG}, {1, BUF}}, 1, 4, kSkyCdfSpv, sizeof(kSkyCdfSpv), "sky distribution");
+    skyPass_ = createPass(dev, {{0, IMG}}, 2, sizeof(SkyPush), kSkySpv, sizeof(kSkySpv), "sky");
+    skyCdfPass_ = createPass(dev, {{0, IMG}, {1, BUF}}, 2, 4, kSkyCdfSpv, sizeof(kSkyCdfSpv), "sky distribution");
     sparseFill_ = createPass(dev, {{0, IMG}, {1, IMG}, {2, IMG}}, 2, 4, kSparseFillSpv, sizeof(kSparseFillSpv), "sparse fill");
     overlayPass_ = createPass(dev, {{0, IMG}, {1, IMG}}, kOverlaySlots, sizeof(OverlayPush), kOverlaySpv, sizeof(kOverlaySpv), "overlay");
 }
@@ -824,7 +926,7 @@ void Renderer::writeDescriptors() {
         std::vector<Bind> pt = {
             {1, noisy_.view}, {2, gpos_[cur].view}, {3, {}, vertices_.buffer}, {4, {}, indices_.buffer},
             {5, {}, triMaterials_.buffer}, {6, {}, materials_.buffer}, {7, gnormal_[cur].view}, {9, galbedo_.view},
-            {10, {}, texInfos_.buffer}, {11, {}, texels_.buffer}, {12, {}, lights_.buffer}, {13, skyImage_.view},
+            {10, {}, texInfos_.buffer}, {11, {}, texels_.buffer}, {12, {}, lights_.buffer}, {13, sky_[skyActive_].view},
             {14, {}, sceneInstances_.buffer}, {15, {}, meshes_.buffer}, {16, {}, skyDist_.buffer},
         };
         if (hardwareRt_) {
@@ -853,13 +955,14 @@ void Renderer::writeDescriptors() {
         // 平均を奇数回くり返すと、結果は filtered_[1] に入る
         writeSet(dev, localDown_.sets[cur], {
             {0, filtered_[kAtrousIterations % 2].view}, {1, albedoHist_[cur].view}, {2, local_[0].view},
-            {3, {}, exposure_.buffer},
+            {3, {}, exposure_.buffer}, {4, bloom_[0].view},
         });
+        writeSet(dev, bloomBlur_.sets[cur], {{0, bloom_[cur].view}, {1, bloom_[1 - cur].view}});
         // ぼかし: 横は local_[0] → local_[1]、縦は local_[1] → local_[0]
         writeSet(dev, localBlur_.sets[cur], {{0, local_[cur].view}, {1, local_[1 - cur].view}});
         writeSet(dev, composite_.sets[cur], {
             {0, filtered_[kAtrousIterations % 2].view}, {1, history_[cur].view}, {2, albedoHist_[cur].view},
-            {3, output_.view}, {4, local_[0].view},
+            {3, output_.view}, {4, local_[0].view}, {5, bloom_[0].view},
         });
     }
 }
@@ -923,16 +1026,13 @@ void Renderer::setLook(uint32_t background, uint32_t mono, bool hideGround, uint
 void Renderer::setSunDirection(Vec3 dir) {
     if (std::fabs(dir.x - sunDir_.x) + std::fabs(dir.y - sunDir_.y) + std::fabs(dir.z - sunDir_.z) < 1e-6f) return;
     sunDir_ = dir;
-    computeSky();
     resetHistory_ = true;
 }
 
 void Renderer::setLighting(bool sun, bool artificial) {
     if (sun == sunOn_ && artificial == lightsOn_) return;
-    bool skyChanged = sun != sunOn_;
     sunOn_ = sun;
     lightsOn_ = artificial;
-    if (skyChanged) computeSky();
     resetHistory_ = true;
 }
 
@@ -940,7 +1040,6 @@ void Renderer::setCloudAmount(float amount) {
     amount = std::max(0.0f, std::min(1.0f, amount));
     if (std::fabs(amount - cloudAmount_) < 1e-4f) return;
     cloudAmount_ = amount;
-    computeSky();
     resetHistory_ = true;
 }
 
@@ -955,12 +1054,14 @@ void Renderer::resize(uint32_t width, uint32_t height) {
     releaseDenoise();
     Image* all[] = {&noisy_, &gpos_[0], &gpos_[1], &gnormal_[0], &gnormal_[1], &galbedo_, &history_[0], &history_[1],
                     &moments_[0], &moments_[1], &filtered_[0], &filtered_[1], &albedoHist_[0], &albedoHist_[1], &output_,
-                    &local_[0], &local_[1]};
+                    &local_[0], &local_[1], &bloom_[0], &bloom_[1]};
     for (Image* img : all) ctx_->destroyImage(*img);
     // 写し出し・書き戻し（仕上げの Open Image Denoise）にも使うので、転送もできるようにしておく
     const VkImageUsageFlags storage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     for (Image* img : {&local_[0], &local_[1]})
         *img = ctx_->createImage((width + 7) / 8, (height + 7) / 8, VK_FORMAT_R32G32B32A32_SFLOAT, storage);
+    for (Image* img : {&bloom_[0], &bloom_[1]})
+        *img = ctx_->createImage((width + 7) / 8, (height + 7) / 8, VK_FORMAT_R16G16B16A16_SFLOAT, storage);
     for (Image* img : {&gpos_[0], &gpos_[1], &history_[0], &history_[1],
                        &moments_[0], &moments_[1], &filtered_[0], &filtered_[1], &albedoHist_[0], &albedoHist_[1]})
         *img = ctx_->createImage(width, height, VK_FORMAT_R32G32B32A32_SFLOAT, storage);
@@ -976,10 +1077,10 @@ void Renderer::resize(uint32_t width, uint32_t height) {
 }
 
 VkDeviceSize Renderer::imageBytes(uint32_t width, uint32_t height) {
-    // resize と同じ並び: 32 ビット×4 が 10 枚（＋仕上げの結果 1 枚）、16 ビット×4 が 3 枚、8 ビット×4 が 2 枚、縦横 1/8 の 32 ビット×4 が 2 枚
+    // resize と同じ並び: 32 ビット×4 が 10 枚（＋仕上げの結果 1 枚）、16 ビット×4 が 3 枚、8 ビット×4 が 2 枚、縦横 1/8 の 32 ビット×4 と 16 ビット×4 が 2 枚ずつ
     const VkDeviceSize px = static_cast<VkDeviceSize>(width) * height;
     const VkDeviceSize small = static_cast<VkDeviceSize>((width + 7) / 8) * ((height + 7) / 8);
-    return px * (11 * 16 + 3 * 8 + 2 * 4) + small * 2 * 16;
+    return px * (11 * 16 + 3 * 8 + 2 * 4) + small * 2 * (16 + 8);
 }
 
 void Renderer::dispatch(VkCommandBuffer cmd, const ComputePass& pass, uint32_t set, const void* push, uint32_t pushSize,
@@ -991,6 +1092,8 @@ void Renderer::dispatch(VkCommandBuffer cmd, const ComputePass& pass, uint32_t s
 }
 
 void Renderer::record(VkCommandBuffer cmd, const ViewParams& view) {
+    const bool cameraMoved = hasLastView_ && !sameView(view, lastView_);
+    updateSky(cameraMoved);
     // 帯に分けて描くときは、帯ごとに先に GPU へ送って終わるのを待つ（cmd より前に実行される）ので、
     // 作り直した画像の準備もそれより前に済ませる
     const uint32_t bands = std::max(1u, std::min(ptBands_, (output_.height + 7) / 8));
@@ -998,7 +1101,7 @@ void Renderer::record(VkCommandBuffer cmd, const ViewParams& view) {
         VkCommandBuffer prep = bands > 1 ? ctx_->beginOneShot() : cmd;
         Image* all[] = {&noisy_, &gpos_[0], &gpos_[1], &gnormal_[0], &gnormal_[1], &galbedo_, &history_[0],
                         &history_[1], &moments_[0], &moments_[1], &filtered_[0], &filtered_[1], &albedoHist_[0], &albedoHist_[1], &output_,
-                        &local_[0], &local_[1]};
+                        &local_[0], &local_[1], &bloom_[0], &bloom_[1]};
         for (Image* img : all)
             transitionImage(prep, img->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
                             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
@@ -1009,7 +1112,9 @@ void Renderer::record(VkCommandBuffer cmd, const ViewParams& view) {
     memset(exposure_.mapped, 0, sizeof(ExposureData));
 
     const bool reset = resetHistory_ || !hasLastView_;
-    const bool moved = !reset && !sameView(view, lastView_);
+    // 空の画像を細かいものに差し替えたフレームも「動いた」とみなす（前の結果の重みを減らして、なめらかに移る）
+    const bool moved = !reset && (cameraMoved || skySwapped_);
+    skySwapped_ = false;
     if (reset || moved) {
         staticFrames_ = 0;
         // 仕上げの結果は止まっている間の画だけに使う。計算中のものも、できあがったら捨てる
@@ -1047,7 +1152,7 @@ void Renderer::record(VkCommandBuffer cmd, const ViewParams& view) {
     pt.look[3] = lookGround_;
     // 動いている間は 2×2 画素ごとに 1 つだけ光を追い（描き方 1）、残りは最初に見えている面だけ調べて（描き方 2）、
     // 明るさを周りから補う（sparse_fill）。光の計算がおよそ 1/4 になる。止まったら全部の画素で追う
-    lastSparse_ = sparse_ && moved && !view.panorama && w >= 16 && h >= 16;
+    lastSparse_ = sparse_ && moved && cameraMoved && !view.panorama && w >= 16 && h >= 16;
     const uint32_t mode = lastSparse_ ? 1u : 0u;
     const uint32_t gridW = lastSparse_ ? (w + 1) / 2 : w, gridH = lastSparse_ ? (h + 1) / 2 : h;
     if (lastSparse_) {
@@ -1139,7 +1244,10 @@ void Renderer::record(VkCommandBuffer cmd, const ViewParams& view) {
     }
 
     // 4. 大まかな明るさ（ローカルトーンマッピング用。自動露出の集計も）
-    LocalDownPush ldp{lookBackground_};
+    // にじませるのは、画面の白より明るく、しかも画面の明るい所（上位 5%）より飛び抜けて明るい点だけ（太陽・照明・きらめき）。
+    // 室内や屋根の下から見える外の空のような広い面までにじませると、画面全体が白っぽくなる
+    const float bloomStart = std::max(3.0f, hasAvgLog2_ ? view.exposure * std::exp2(brightLog2_) * 2.0f : 3.0f);
+    LocalDownPush ldp{pt.look[0], view.exposure, bloomStart};
     dispatch(cmd, localDown_, cur, &ldp, sizeof(ldp), w, h);
     computeBarrier(cmd);
     const uint32_t sw = local_[0].width, sh = local_[0].height;
@@ -1147,6 +1255,15 @@ void Renderer::record(VkCommandBuffer cmd, const ViewParams& view) {
     dispatch(cmd, localBlur_, 0, &lbx, sizeof(lbx), sw, sh);
     computeBarrier(cmd);
     dispatch(cmd, localBlur_, 1, &lby, sizeof(lby), sw, sh);
+    // まぶしい所のにじみ（背景を透明にするときは、物の外にはみ出すので使わない）
+    const float bloom = transparentOutput_ ? 0.0f : kBloomStrength;
+    if (bloom > 0.0f) {
+        const int32_t wrapX = view.panorama ? 1 : 0;
+        BloomPush bx{{1, 0}, wrapX}, by{{0, 1}, wrapX};
+        dispatch(cmd, bloomBlur_, 0, &bx, sizeof(bx), sw, sh);
+        computeBarrier(cmd);
+        dispatch(cmd, bloomBlur_, 1, &by, sizeof(by), sw, sh);
+    }
     computeBarrier(cmd);
 
     // 5. 仕上げ。縮める中心は前のフレームで測った画面の平均（まだ無ければ露出から逆算）
@@ -1156,7 +1273,7 @@ void Renderer::record(VkCommandBuffer cmd, const ViewParams& view) {
     const float kBrightTarget = 1.6f;
     float brightIn = hasAvgLog2_ ? std::max(brightLog2_ - avgLog2_, 0.0f) : 0.0f;
     float brightOut = std::min(brightIn, kBrightTarget + 0.1f * std::max(brightIn - kBrightTarget, 0.0f));
-    CompositePush cp{view.exposure, lookBackground_, transparentOutput_ ? 1u : 0u, pivot, localStrength_, brightIn, brightOut};
+    CompositePush cp{view.exposure, lookBackground_, transparentOutput_ ? 1u : 0u, pivot, localStrength_, brightIn, brightOut, bloom};
     dispatch(cmd, composite_, cur, &cp, sizeof(cp), w, h);
 
     // 自動露出の集計を CPU から読めるようにする
@@ -1344,11 +1461,11 @@ void Renderer::destroy() {
     VkDevice dev = ctx_->device;
     vkDeviceWaitIdle(dev);
     releaseDenoise();
-    for (ComputePass* p : {&pathTrace_, &temporal_, &atrous_, &localDown_, &localBlur_, &composite_, &skyPass_, &skyCdfPass_, &sparseFill_, &overlayPass_})
+    for (ComputePass* p : {&pathTrace_, &temporal_, &atrous_, &localDown_, &localBlur_, &bloomBlur_, &composite_, &skyPass_, &skyCdfPass_, &sparseFill_, &overlayPass_})
         destroyPass(dev, *p);
     Image* all[] = {&noisy_, &gpos_[0], &gpos_[1], &gnormal_[0], &gnormal_[1], &galbedo_, &history_[0], &history_[1],
                     &moments_[0], &moments_[1], &filtered_[0], &filtered_[1], &albedoHist_[0], &albedoHist_[1], &output_,
-                    &local_[0], &local_[1], &skyImage_, &overlay_[0], &overlay_[1], &overlay_[2], &overlay_[3]};
+                    &local_[0], &local_[1], &bloom_[0], &bloom_[1], &sky_[0], &sky_[1], &overlay_[0], &overlay_[1], &overlay_[2], &overlay_[3]};
     for (Image* img : all) ctx_->destroyImage(*img);
     destroyScene();
     ctx_->destroyBuffer(exposure_);

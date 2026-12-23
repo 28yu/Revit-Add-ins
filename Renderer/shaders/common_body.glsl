@@ -158,6 +158,32 @@ float fresnelSchlick(float cosTheta, float f0) {
     return f0 + (1.0 - f0) * pow(1.0 - clamp(cosTheta, 0.0, 1.0), 5.0);
 }
 
+// --- 太陽の直接光 ---------------------------------------------------------
+// 影の判定に使う向き: 太陽の見える円盤の中の 1 点を選ぶ。影を作る物が遠いほど、影の縁がぼける（光線の本数は 1 本のまま）
+vec3 sunSampleDir(vec3 sun) {
+    vec3 t, b;
+    basis(sun, t, b);
+    float r = sqrt(rand()) * SUN_RADIUS, a = 2.0 * PI * rand();
+    return normalize(sun + t * (r * cos(a)) + b * (r * sin(a)));
+}
+
+// ざらついたつやのある面に映る太陽（照り返し）の強さ（GGX。面の細かい凹凸による遮り・斜めほど強く映る効果も入れる）。
+// v = 目から面への向き、f0 = 正面から見たときの反射率（金属は面の色）。
+// sharp = false（床などで 1 回跳ね返ったあと）は、点々のノイズにならないよう映り込みを広げる
+vec3 sunGloss(vec3 v, vec3 n, vec3 sun, vec3 f0, float roughness, bool sharp) {
+    vec3 h = normalize(sun - v);
+    float nl = max(dot(n, sun), 0.0), nv = max(dot(-v, n), 0.02);
+    float nh = max(dot(n, h), 0.0), vh = clamp(dot(-v, h), 0.0, 1.0);
+    float a = min(roughness * roughness + SUN_RADIUS * 0.5, 1.0);  // 太陽の大きさの分だけ広がる
+    if (!sharp) a = max(a, 0.3);
+    float a2 = a * a;
+    float k = nh * nh * (a2 - 1.0) + 1.0;
+    float d = a2 / (k * k);  // 太陽の明るさ（sunColor）は円周率で割った値なので、分母の円周率と打ち消し合う
+    float vis = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2));
+    return (f0 + (1.0 - f0) * pow(1.0 - vh, 5.0)) * (d * vis * nl);
+}
+const float MIN_GLOSS_ROUGHNESS = 0.1;  // これより滑らかな面は、映った太陽の円盤そのものが見える（sunDisc）
+
 // --- 地面 -----------------------------------------------------------------
 // モデルの一番下の高さに、どこまでも続く地面がある（Enscape と同じく、ベージュの地面が地平線の霞に溶け込む）
 
@@ -174,7 +200,7 @@ vec3 groundRadiance(vec3 p, float distance) {
     // 空の光（真上と横の平均）と、周りの日なたの地面からの照り返し（影の中が青黒くならないように）
     vec3 light = skyBase(vec3(0.0, 0.0, 1.0)) * 0.35 + skyBase(normalize(vec3(sun.xy, 0.3))) * 0.35 +
                  groundAlbedo() * sunColor() * max(sun.z, 0.0) * 0.25;
-    if (sun.z > 0.0 && !occluded(p + vec3(0.0, 0.0, 0.002), sun)) light += sunColor() * sun.z;
+    if (sun.z > 0.0 && !occluded(p + vec3(0.0, 0.0, 0.002), sunSampleDir(sun))) light += sunColor() * sun.z;
     vec3 c = groundAlbedo() * light;
     // 遠くの地面は少し暗く・灰色になる（地平線の明るい空との差で、遠さが分かる）
     float haze = 1.0 - exp(-distance / 900.0);
@@ -392,11 +418,20 @@ vec3 radiance(vec3 origin, vec3 dir, out Primary primary) {
         float specProb = metallic > 0.5 ? 1.0 : fresnelSchlick(cosV, clamp(m.params.w, 0.0, 1.0)) * (1.0 - roughness * 0.7) + 0.04;
         specProb = clamp(specProb, 0.0, 1.0);
 
-        // 太陽の直接光（拡散面のみ。影の判定は専用回路で行う）
+        // 太陽の直接光（影の判定は専用回路で行う）: 拡散面の明るさと、つやのある面・金属の照り返し
         float nDotL = dot(n, sun);
-        if (nDotL > 0.0 && sun.z > -0.05 && metallic <= 0.5) {
-            if (!occluded(pos + gn * 0.002, sun)) {
-                result += throughput * (1.0 - specProb) * albedo * sunCol * nDotL;  // 拡散面の明るさ = 色 × 光の強さ × 光の当たる角度
+        bool gloss = roughness >= MIN_GLOSS_ROUGHNESS;
+        if (nDotL > 0.0 && sun.z > -0.05 && (metallic <= 0.5 || gloss)) {
+            if (!occluded(pos + gn * 0.002, sunSampleDir(sun))) {
+                vec3 lit = metallic <= 0.5 ? (1.0 - specProb) * albedo * nDotL : vec3(0.0);  // 拡散面の明るさ = 色 × 光の強さ × 光の当たる角度
+                if (gloss) {
+                    vec3 g = sunGloss(v, n, sun, metallic > 0.5 ? albedo : vec3(clamp(m.params.w, 0.0, 1.0)), roughness, specularPath);
+                    // 太陽に向かって見た床などが真っ白になり、木目やタイルの模様が消えるのを防ぐため、
+                    // 金属以外は、面そのものの明るさと同じくらいで頭打ちにする
+                    if (metallic <= 0.5) g /= 1.0 + g / (0.03 + 0.25 * dot(albedo, vec3(0.2126, 0.7152, 0.0722)));
+                    lit += g;
+                }
+                result += throughput * lit * sunCol;
             }
         }
 
@@ -457,7 +492,7 @@ vec3 radiance(vec3 origin, vec3 dir, out Primary primary) {
             dir = newDir;
             coneSpread += roughness * roughness * 0.5;
             // ほぼ鏡のときだけ太陽の円盤を映す（ざらついた面では直接光として計算済み）
-            specularPath = specularPath && roughness < 0.1;
+            specularPath = specularPath && !gloss;
             diffusePdf = 0.0;
         } else {
             dir = cosineHemisphere(n);

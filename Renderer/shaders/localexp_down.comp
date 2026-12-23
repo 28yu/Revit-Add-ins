@@ -1,6 +1,7 @@
 #version 450
 // ローカルトーンマッピング その1: 画面の「大まかな明るさ」を 8×8 画素ごとに 1 つの値にまとめる（明るさの対数）。
 // 自動露出の集計もここで行う（8×8 画素の平均をとってから対数にする。ざらつきの黒い点に引きずられないように）。
+// まぶしい所のにじみ（ブルーム）の元も、ここで一緒に取り出す（8×8 画素の、まぶしい分だけの平均）。
 // 1 つの作業グループ（8×8 画素）が、小さい画像の 1 画素を書く
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -10,31 +11,47 @@ layout(set = 0, binding = 2, rgba32f) uniform writeonly image2D uSmall;    // x 
 // 自動露出・ローカルトーンマッピングの集計: 対数の合計と、明るさの度数分布（-16〜+16 段を 0.5 段刻みの 64 区分）
 layout(set = 0, binding = 3, std430) buffer Exposure { int logLumSum; int logLumCount; int histogram[64]; };
 
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D uBloom;    // まぶしい分の色（ぼかす前）
+
 layout(push_constant) uniform Params {
     uint background;  // 背景色（RGBA8。a が 0 以外なら、背景色の所は数えない）
+    float exposure;   // 明るさの倍率（画面でどれだけまぶしいかを決める）
+    float bloomStart; // これより明るい所（exposure を掛けた明るさ）をまぶしいとみなす
 } pc;
 
+const float BLOOM_MAX = 40.0;  // まぶしさの上限（太陽・照明の点が画面全体を白くしないように）
+
 shared float sharedLum[64];
+shared vec3 sharedBright[64];
 
 void main() {
     ivec2 size = imageSize(uFiltered);
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     float lum = -1.0;
+    vec3 bright = vec3(0.0);
     if (p.x < size.x && p.y < size.y) {
         vec4 albedoCov = imageLoad(uAlbedo, p);
         vec3 color = imageLoad(uFiltered, p).rgb * albedoCov.rgb;
         float coverage = (pc.background >> 24u) != 0u ? clamp(albedoCov.a, 0.0, 1.0) : 1.0;
         // 背景色の所は数えない（暗い背景で物が白とびしないように）
-        if (coverage > 0.5) lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        if (coverage > 0.5) {
+            lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
+            float shown = lum * pc.exposure;
+            if (shown > pc.bloomStart) bright = color / shown * min(shown - pc.bloomStart, BLOOM_MAX);
+        }
     }
     sharedLum[gl_LocalInvocationIndex] = lum;
+    sharedBright[gl_LocalInvocationIndex] = bright;
     barrier();
     if (gl_LocalInvocationIndex == 0u) {
         float sum = 0.0;
         int n = 0;
+        vec3 brightSum = vec3(0.0);
         for (int i = 0; i < 64; ++i) {
             if (sharedLum[i] >= 0.0) { sum += sharedLum[i]; n++; }
+            brightSum += sharedBright[i];
         }
+        imageStore(uBloom, ivec2(gl_WorkGroupID.xy), vec4(brightSum / 64.0, 0.0));
         float logLum = log2(max(n > 0 ? sum / float(n) : 0.0, 1e-5));
         imageStore(uSmall, ivec2(gl_WorkGroupID.xy), vec4(clamp(logLum, -16.0, 16.0), n > 0 ? 1.0 : 0.0, 0.0, 0.0));
         if (n > 0) {

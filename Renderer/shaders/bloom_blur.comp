@@ -1,0 +1,30 @@
+#version 450
+// まぶしい所のにじみ（ブルーム）: localexp_down が取り出したまぶしい分（縦横 1/8 の画像）を、横→縦の 2 回に分けてぼかす。
+// 小さい画像なので軽い（画面の 1/64 の画素数）
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D uIn;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uOut;
+layout(push_constant) uniform Params {
+    ivec2 dir;   // ぼかす向き（(1,0) か (0,1)）
+    int wrapX;   // 1 = 左右の端がつながっている（360°の画像）
+} pc;
+
+void main() {
+    ivec2 size = imageSize(uIn);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= size.x || p.y >= size.y) return;
+    // 広がりは画面の高さに合わせる（書き出しで大きく描いても、同じ見え方になるように）
+    float sigma = max(float(size.y) * 0.03, 1.0);
+    int radius = int(ceil(sigma * 2.5));
+    vec3 sum = vec3(0.0);
+    float wSum = 0.0;
+    for (int i = -radius; i <= radius; ++i) {
+        ivec2 q = p + pc.dir * i;
+        if (pc.wrapX != 0) q.x = (q.x % size.x + size.x) % size.x;
+        q = clamp(q, ivec2(0), size - 1);
+        float w = exp(-float(i * i) / (2.0 * sigma * sigma));
+        sum += imageLoad(uIn, q).rgb * w;
+        wSum += w;
+    }
+    imageStore(uOut, p, vec4(sum / wSum, 0.0));
+}

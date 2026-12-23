@@ -430,6 +430,7 @@ int runWindow(const Options& opt, Scene& scene) {
     renderer.init(ctx, scene, glassStart, bvh);
     renderer.setLocalToneMapping(opt.localToneMapping);
     renderer.setSkySampling(opt.skySampling);
+    renderer.setProgressiveSky(true);
     renderer.setFinalDenoiser(&oidn);
 
     // RT コアの無い GPU では、半分の大きさで描いて拡大する（速さを保つため）
@@ -785,6 +786,7 @@ int runWindow(const Options& opt, Scene& scene) {
                 job.transparent ? ", transparent background" : "", ptBands.bands);
         renderer.resize(job.width, job.height);
         // 途中では仕上げない（最後に 1 回だけ。書き出す画像は最後の結果で仕上げる）
+        renderer.finishSky();  // 書き出しは、最初から細かい空で描く
         renderer.setAutoFinalDenoise(false);
         nv.exporting = true;
         nv.cancelExport = false;

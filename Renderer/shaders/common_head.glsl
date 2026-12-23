@@ -119,46 +119,24 @@ float rand() { rngState = pcg(rngState); return float(rngState) / 4294967296.0; 
 // 画像: 横 = 方位、縦 = 高度 -2°〜90°（v = sqrt((高度 + 2°) / 92°)、上の行が天頂）
 layout(set = 0, binding = 13, rgba16f) uniform readonly image2D uSky;
 
-// 太陽の色（低いほど夕日のように赤みを帯びる）× 明るさ
-vec3 sunColor() {
-    float h = normalize(pc.sunDir.xyz).z;
-    vec3 c = mix(vec3(1.0, 0.55, 0.3), vec3(1.0, 0.9, 0.78), smoothstep(0.0, 0.45, h));
-    // 朝夕の低い太陽は、空気の中を長く通るので弱く赤い
-    c *= mix(0.3, 1.0, smoothstep(0.0, 0.3, h));
-    return c * pc.sunDir.w;
-}
-
-// 雲の無い空（地面を照らす明るさの計算に使う。sky.comp の atmosphere と同じ式）
-vec3 skyBase(vec3 dir) {
-    vec3 sun = normalize(pc.sunDir.xyz);
-    float el = max(dir.z, 0.0);
-    // 朝夕（太陽が低い）ほど、天頂は紫がかった濃い青、太陽の側の地平線は橙色になる
-    float dusk = 1.0 - smoothstep(0.0, 0.35, sun.z);
-    vec3 zenith = mix(vec3(0.20, 0.42, 1.05), vec3(0.16, 0.20, 0.55), dusk * 0.8);
-    vec3 mid = mix(vec3(0.55, 0.78, 1.35), vec3(0.62, 0.62, 1.05), dusk * 0.7);
-    vec3 horizon = vec3(1.45, 1.55, 1.68);
-    float towardSun = dot(normalize(dir.xy + vec2(1e-5)), normalize(sun.xy + vec2(1e-5))) * 0.5 + 0.5;
-    horizon = mix(horizon, mix(vec3(1.25, 1.0, 1.05), vec3(2.1, 1.05, 0.5), towardSun * towardSun), dusk);
-    vec3 sky = mix(mid, zenith, smoothstep(0.0, 1.0, pow(el, 0.6)));
-    sky = mix(sky, horizon, exp(-el * mix(14.0, 6.0, dusk)));
-    float cosSun = max(dot(dir, sun), 0.0);
-    sky += mix(vec3(1.0, 0.85, 0.65), vec3(1.2, 0.6, 0.3), dusk) * (pow(cosSun, 8.0) * 0.45 + pow(cosSun, 64.0) * 0.6);
-    // 明るさ: 昼は 1、日の出・日の入りで約 0.4、太陽が地平線の下に沈むほど暗くなる（薄明）
-    float t = clamp((sun.z + 0.2) / 0.45, 0.0, 1.0);
-    return sky * pc.misc.y * (0.02 + 0.98 * t * t * (3.0 - 2.0 * t));
-}
+// 雲の無い空と太陽の色（sky.comp と同じ式を使う）
+#include "atmosphere.glsl"
+vec3 sunColor() { return sunColorAt(normalize(pc.sunDir.xyz), pc.sunDir.w); }
+// 雲の無い空（地面を照らす明るさの計算に使う）
+vec3 skyBase(vec3 dir) { return clearSky(dir, normalize(pc.sunDir.xyz), pc.misc.y); }
 
 // 地平線の霞の色（遠くの地面が溶け込む色）
 vec3 hazeColor() { return skyBase(normalize(vec3(1.0, 0.0, 0.02))) * 0.95; }
 
-vec3 skyTexel(ivec2 p, ivec2 size) {
+// a = 雲に隠れずに見える割合（雲の向こうの太陽を隠すのに使う）
+vec4 skyTexel(ivec2 p, ivec2 size) {
     p.x = (p.x % size.x + size.x) % size.x;  // 方位は一周つながっている
     p.y = clamp(p.y, 0, size.y - 1);
-    return imageLoad(uSky, p).rgb;
+    return imageLoad(uSky, p);
 }
 
-vec3 skyRadiance(vec3 dir) {
-    if (dir.z < -0.03) return hazeColor();  // 地面より下は霞の色（地面は別に計算する）
+vec4 skySample(vec3 dir) {
+    if (dir.z < -0.03) return vec4(hazeColor(), 0.0);  // 地面より下は霞の色（地面は別に計算する）
     ivec2 size = imageSize(uSky);
     const float MIN_EL = -2.0 * PI / 180.0, EL_RANGE = 92.0 * PI / 180.0;
     float el = asin(clamp(dir.z, -1.0, 1.0));
@@ -167,10 +145,11 @@ vec3 skyRadiance(vec3 dir) {
     vec2 pix = vec2(u * float(size.x), (1.0 - v) * float(size.y)) - 0.5;
     ivec2 b = ivec2(floor(pix));
     vec2 f = pix - vec2(b);
-    vec3 a = mix(skyTexel(b, size), skyTexel(b + ivec2(1, 0), size), f.x);
-    vec3 c = mix(skyTexel(b + ivec2(0, 1), size), skyTexel(b + ivec2(1, 1), size), f.x);
+    vec4 a = mix(skyTexel(b, size), skyTexel(b + ivec2(1, 0), size), f.x);
+    vec4 c = mix(skyTexel(b + ivec2(0, 1), size), skyTexel(b + ivec2(1, 1), size), f.x);
     return mix(a, c, f.y);
 }
+vec3 skyRadiance(vec3 dir) { return skySample(dir).rgb; }
 
 // 空と地面の光を直接狙う（misc.z が 1 のとき）。sky_cdf.comp が作った「明るさの地図」（方位 64 × sin(高度) 64 のマス。
 // 上半分が空、下半分が地面）で、明るい所ほど多く狙う。どのマスも広さが同じなので、
@@ -228,10 +207,17 @@ float sampleSky(uvec2 rows, float r1, float r2, float r3, float r4, out vec3 dir
     return envCellPdf(row, col) / (c1 - c0);
 }
 
-// 太陽そのもの（見える円盤）。直接光はシャドウレイで別に計算するので、カメラから直接見たときだけ使う
+// 太陽の見かけの大きさ（半径の角度。本物の約 2 倍: 空気の霞でにじんで見える分）
+const float SUN_RADIUS = 0.0089;
+
+// 太陽そのもの（見える円盤）。直接光はシャドウレイで別に計算するので、カメラから直接見たときだけ使う。
+// 縁は少しぼかし、手前に雲があるときはその分だけ隠す
 vec3 sunDisc(vec3 dir) {
-    float cosSun = dot(dir, normalize(pc.sunDir.xyz));
-    return cosSun > 0.99996 ? sunColor() * 2000.0 : vec3(0.0);
+    vec3 sun = normalize(pc.sunDir.xyz);
+    float d = length(dir - sun);  // 小さい角度なので、角度とほぼ同じ
+    if (d > SUN_RADIUS * 1.1) return vec3(0.0);
+    float clear = skySample(dir).a;
+    return sunColor() * 2000.0 * (1.0 - smoothstep(SUN_RADIUS * 0.85, SUN_RADIUS * 1.1, d)) * clear * clear;
 }
 
 // --- 当たり判定 ---------------------------------------------------------

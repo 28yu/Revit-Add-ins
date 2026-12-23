@@ -5,7 +5,7 @@
 //   1. パストレース（pathtrace_hw / pathtrace_sw）: 1 画素 1 本の光の通り道を計算（ざらついた明るさ＋面の情報）
 //   2. ノイズ除去 その1（temporal）: 前のフレームまでの結果を今のカメラ位置に合わせて重ねる
 //   3. ノイズ除去 その2（atrous ×5）: 面の境目を守りながら周りの画素と平均する
-//   4. 大まかな明るさ（localexp_down → localexp_blur）: 8×8 画素ごとの明るさを、境目を守りながらぼかす（自動露出の集計も）
+//   4. 大まかな明るさ（localexp_down → localexp_blur）: 8×8 画素ごとの明るさを、境目を守りながらぼかす（自動露出の集計・まぶしい所のにじみも）
 //   5. 仕上げ（composite）: 面の色を掛け戻し、ローカルトーンマッピング（平均から大きく離れた明るさだけ縮める）と
 //      トーンマッピングをして画面に出す色にする
 // カメラが止まっている間は 2 で全フレームを均等に足し合わせるので、時間とともに正確な結果に近づく。
@@ -36,8 +36,8 @@ class Renderer {
 public:
     // scene は prepareScene 済み（形と置き場所・形ごとにガラスが後ろ）、bvh はその並びで作ったもの。glassStart は記録用（不透明な三角形の数）。
     // RT コアが無い GPU では bvh を GPU に送って、予備の方式で描く
-    // 空と雲の画像の横の画素数（init の前に設定する。縦はその 1/4）
-    uint32_t skyWidth_ = 4096;
+    // 空と雲の画像の横の画素数（init の前に設定する。縦はその 1/4。GPU のメモリが少ないときは 4096 にとどめる）
+    uint32_t skyWidth_ = 8192;
     void init(VkContext& ctx, const Scene& scene, uint32_t glassStart, const Bvh& bvh);
     void destroy();
     // モデルを入れ替える（Revit で変更があったとき）。描画の大きさ・カメラはそのまま
@@ -49,12 +49,16 @@ public:
     // background: 空・雲の代わりに出す背景色 / mono: 物を全部この色にする / hideGround: 地面（と地平線）を見せない
     // ground: 地面の色（a が 0 なら既定の色）
     void setLook(uint32_t background, uint32_t mono, bool hideGround, uint32_t ground = 0);
-    // 太陽の向きを変える（時間帯の切り替え）。空を描き直すので少し時間がかかる
+    // 太陽の向きを変える（時間帯の切り替え）。次のフレームで空を描き直す
     void setSunDirection(Vec3 dir);
     // 照明: 太陽（と空の明るさ）を使うか、照明器具を使うか（3D ビューの「照明のスキーム」と「表示」の設定）
     void setLighting(bool sun, bool artificial);
-    // 雲の量（0 = なし 〜 1 = 曇り。0.5 が標準）。空を描き直す
+    // 雲の量（0 = なし 〜 1 = 曇り。0.5 が標準）。次のフレームで空を描き直す
     void setCloudAmount(float amount);
+    // 空をまず粗く描いてすぐ出し、細かい絵は数ミリ秒ずつ描き足して差し替えるか（ウィンドウ用。false なら最初から細かく描く）
+    void setProgressiveSky(bool on) { progressiveSky_ = on; }
+    // 細かい空の残りをすぐ描き終える（書き出しの前に呼ぶ）
+    void finishSky();
     // 太陽を消したときは、直射を 0 に、空の明るさを夜に近い暗さにする
     float effectiveSun() const { return sunOn_ ? sunIntensity_ : 0.0f; }
     float effectiveSky() const { return sunOn_ ? skyIntensity_ : skyIntensity_ * 0.04f; }
@@ -119,7 +123,22 @@ public:
 
 private:
     void uploadScene(const Scene& scene, uint32_t glassStart, const Bvh& bvh);
-    void computeSky();
+    // 空の画像（描いたときの条件・タイルに分けた描き方。renderer.cpp の「空」を参照）
+    struct SkyKey {
+        float sunX, sunY, sunZ, sun, sky, clouds;
+        bool operator==(const SkyKey& o) const {
+            return sunX == o.sunX && sunY == o.sunY && sunZ == o.sunZ && sun == o.sun && sky == o.sky && clouds == o.clouds;
+        }
+    };
+    static const uint32_t kSkyTileW = 256, kSkyTileH = 64;  // 1 度に描く四角の大きさ（画素。8 の倍数）
+    static const uint32_t kSkyDraftWidth = 2048;            // すぐ出す粗い絵の横の画素数
+    static constexpr float kSkyDraftStep = 2.5f;            // 粗い絵で、雲の中を進む歩幅の倍率
+    SkyKey currentSkyKey() const;
+    uint32_t skyTileCount(int which) const;
+    double drawSkyTiles(int which, uint32_t first, uint32_t count);
+    void drawSkyAll(int which, uint32_t first);
+    void useSky(int which);
+    void updateSky(bool cameraMoving);
     void destroyScene();
     void buildAccelerationStructures(const Scene& scene);
     void createPasses();
@@ -163,6 +182,7 @@ private:
     // 描画とノイズ除去の画像。[2] は「今回」と「前回」を交互に使う
     Image noisy_, gpos_[2], gnormal_[2], galbedo_, history_[2], moments_[2], filtered_[2], albedoHist_[2], output_;
     Image local_[2];  // 大まかな明るさ（縦横 1/8。ぼかしの行き来に 2 枚）
+    Image bloom_[2];  // まぶしい所のにじみ（縦横 1/8。ぼかしの行き来に 2 枚）
     float localStrength_ = 1.0f;
     bool skySampling_ = true;
     bool spatialDenoise_ = true;
@@ -194,10 +214,18 @@ private:
     uint32_t staticFrames_ = 0;
     uint32_t frameIndex_ = 0;
 
-    ComputePass pathTrace_, temporal_, atrous_, localDown_, localBlur_, composite_, skyPass_, skyCdfPass_, sparseFill_, overlayPass_;
-    Image skyImage_;  // 空と雲（起動時・太陽が変わったときに描く）
+    ComputePass pathTrace_, temporal_, atrous_, localDown_, localBlur_, bloomBlur_, composite_, skyPass_, skyCdfPass_, sparseFill_, overlayPass_;
+    Image sky_[2];  // 空と雲（[0] = すぐ出す粗い絵、[1] = 仕上げの細かい絵）
     Buffer skyDist_;  // 空の明るさの地図（空の光を直接狙うときに使う。空を描いたあとに作る）
-    Vec3 skySun_;
+    int skyActive_ = 0;             // 今使っている空の画像
+    bool skyDrawn_ = false;         // 1 回でも描いたか
+    bool progressiveSky_ = false;
+    bool skySwapped_ = false;       // 細かい絵に差し替えた直後
+    SkyKey skyKey_{};               // 描いたときの条件
+    uint32_t skyNextTile_ = 0;      // 細かい絵で次に描くタイル
+    uint32_t skyTilesPerFrame_ = 1;
+    double skyRefineMs_ = 0;        // 描き足しにかかった時間の合計（記録用）
+    uint32_t skyRefineFrames_ = 0;
 
     // 操作の案内
     Image overlay_[kOverlaySlots];
