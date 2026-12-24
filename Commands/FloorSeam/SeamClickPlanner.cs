@@ -15,11 +15,12 @@ namespace Tools28.Commands.FloorSeam
         public double Clearance;
     }
 
-    /// <summary>1回の「床だけ表示 → ズーム → ラインワーク」でまとめてクリックする分。</summary>
+    /// <summary>1回の「対象の床だけ表示 → ズーム → ラインワーク」でまとめてクリックする分。</summary>
     internal class ClickBatch
     {
-        public ElementId FloorId;
-        public List<ClickTarget> Targets = new List<ClickTarget>();
+        /// <summary>この回に表示する床。</summary>
+        public List<ElementId> FloorIds;
+        public List<ClickTarget> Targets;
         /// <summary>ズームする範囲（対角の2点、モデル座標）。</summary>
         public XYZ Corner0, Corner1;
     }
@@ -35,6 +36,8 @@ namespace Tools28.Commands.FloorSeam
         private const double EndSlack = 20 * FloorSeamFinder.Mm;
         /// <summary>ほかのエッジとの間に最低限ほしい画面上の距離。</summary>
         private const double MinPixels = 12;
+        /// <summary>これより離れている床は、一緒に表示しても取り違えないとみなす。</summary>
+        private const double GroupGap = 300 * FloorSeamFinder.Mm;
 
         public static List<ClickTarget> FindTargets(ViewPlan view, List<FloorShape> shapes, bool includeStep, bool anyMaterial, out int partial)
         {
@@ -102,47 +105,54 @@ namespace Tools28.Commands.FloorSeam
             return q.X > b.Min.X + m && q.X < b.Max.X - m && q.Y > b.Min.Y + m && q.Y < b.Max.Y - m;
         }
 
-        /// <summary>床ごとにまとめる。床全体を映すと隣のエッジと見分けにくいものは、1本ずつ拡大する。</summary>
-        public static List<ClickBatch> MakeBatches(ViewPlan view, List<ClickTarget> targets, List<FloorShape> shapes, double widthPx, double heightPx)
+        /// <summary>一緒に表示するほかの床の線も含めた、いちばん近い線までの距離。</summary>
+        private static double ClearanceIn(List<FloorShape> floors, ClickTarget t)
         {
-            var byId = shapes.ToDictionary(s => s.Floor.Id);
-            var batches = new List<ClickBatch>();
-            foreach (var g in targets.GroupBy(t => t.FloorId))
+            var p = new XYZ(t.Point.X, t.Point.Y, 0);
+            double best = t.Clearance;
+            foreach (FloorShape s in floors)
             {
-                // ビューが回転していることがあるので、画面の右・上の向きで範囲を測る
-                double r0 = double.MaxValue, u0 = r0, r1 = double.MinValue, u1 = r1;
-                foreach (FloorEdge e in byId[g.Key].Edges)
-                {
-                    foreach (XYZ p in e.Flat.Tessellate())
-                    {
-                        double r = p.DotProduct(view.RightDirection), u = p.DotProduct(view.UpDirection);
-                        r0 = Math.Min(r0, r); r1 = Math.Max(r1, r); u0 = Math.Min(u0, u); u1 = Math.Max(u1, u);
-                    }
-                }
-                // 画面の端にある操作ボタンなどを避けるため、まわりに余白を取る
-                double w = (r1 - r0) * 1.5, h = (u1 - u0) * 1.5;
-                double pxPerFoot = Math.Min(widthPx / w, heightPx / h);
-
-                var whole = new ClickBatch { FloorId = g.Key };
-                SetZoom(view, whole, (r0 + r1) / 2, (u0 + u1) / 2, w / 2, h / 2);
-                foreach (ClickTarget t in g)
-                {
-                    if (t.Clearance * pxPerFoot >= MinPixels) { whole.Targets.Add(t); continue; }
-                    var single = new ClickBatch { FloorId = g.Key };
-                    single.Targets.Add(t);
-                    double half = Math.Max(0.3, t.Clearance * Math.Min(widthPx, heightPx) / (4 * MinPixels));
-                    SetZoom(view, single, t.Point.DotProduct(view.RightDirection), t.Point.DotProduct(view.UpDirection), half, half);
-                    batches.Add(single);
-                }
-                if (whole.Targets.Count > 0) batches.Add(whole);
+                if (s.Floor.Id == t.FloorId) continue;
+                if (p.X < s.Box.Min.X - best || p.X > s.Box.Max.X + best || p.Y < s.Box.Min.Y - best || p.Y > s.Box.Max.Y + best) continue;
+                foreach (FloorEdge e in s.Edges) best = Math.Min(best, e.Flat.Distance(p));
             }
-            return batches;
+            return best;
         }
 
-        private static void SetZoom(View view, ClickBatch b, double r, double u, double halfR, double halfU)
+        /// <summary>
+        /// クリックをまとめる。隣り合う・重なる床は同じ位置にエッジがあるので別の回に分け、離れた床は一緒に表示して一度に済ませる。
+        /// </summary>
+        public static List<ClickBatch> MakeBatches(ViewPlan view, List<ClickTarget> targets, List<FloorShape> shapes, double widthPx, double heightPx)
         {
-            b.Corner0 = view.RightDirection * (r - halfR) + view.UpDirection * (u - halfU);
-            b.Corner1 = view.RightDirection * (r + halfR) + view.UpDirection * (u + halfU);
+            var ids = new HashSet<ElementId>(targets.Select(t => t.FloorId));
+            var used = shapes.Where(s => ids.Contains(s.Floor.Id)).ToList();
+            var index = used.Select((s, i) => (s, i)).ToDictionary(x => x.s, x => x.i);
+            int[] color = ClickGrouping.Color(used.Count,
+                FloorSeamFinder.NearPairs(used, GroupGap).Select(p => (index[p.A], index[p.B])));
+
+            var batches = new List<ClickBatch>();
+            for (int c = 0; c <= color.Max(); c++)
+            {
+                var floors = used.Where((s, i) => color[i] == c).ToList();
+                var floorIds = floors.Select(s => s.Floor.Id).ToList();
+                var own = new HashSet<ElementId>(floorIds);
+                var items = targets.Where(t => own.Contains(t.FloorId)).ToList();
+                foreach (var z in ClickGrouping.Split(
+                    items.Select(t => t.Point.DotProduct(view.RightDirection)).ToList(),
+                    items.Select(t => t.Point.DotProduct(view.UpDirection)).ToList(),
+                    items.Select(t => ClearanceIn(floors, t)).ToList(),
+                    widthPx, heightPx, MinPixels))
+                {
+                    batches.Add(new ClickBatch
+                    {
+                        FloorIds = floorIds,
+                        Targets = z.Items.Select(i => items[i]).ToList(),
+                        Corner0 = view.RightDirection * z.Range.R0 + view.UpDirection * z.Range.U0,
+                        Corner1 = view.RightDirection * z.Range.R1 + view.UpDirection * z.Range.U1,
+                    });
+                }
+            }
+            return batches;
         }
     }
 }

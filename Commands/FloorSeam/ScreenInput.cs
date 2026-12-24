@@ -16,6 +16,9 @@ namespace Tools28.Commands.FloorSeam
         [StructLayout(LayoutKind.Explicit)] private struct INPUTUNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
         [StructLayout(LayoutKind.Sequential)] private struct INPUT { public uint type; public INPUTUNION u; }
 
+        [StructLayout(LayoutKind.Sequential)] internal struct RECT { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] private struct FLASHWINFO { public uint cbSize; public IntPtr hwnd; public uint dwFlags, uCount, dwTimeout; }
+
         private delegate bool EnumProc(IntPtr hwnd, IntPtr l);
         [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
@@ -27,6 +30,12 @@ namespace Tools28.Commands.FloorSeam
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumProc f, IntPtr l);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc f, IntPtr l);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
+        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hwnd, out RECT r);
+        [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hwnd, ref POINT p);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool FlashWindowEx(ref FLASHWINFO info);
         [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr hwnd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder s, int n);
@@ -43,7 +52,9 @@ namespace Tools28.Commands.FloorSeam
 
         public static POINT Cursor { get { GetCursorPos(out POINT p); return p; } }
         public static void MoveTo(POINT p) => SetCursorPos(p.X, p.Y);
-        public static bool EscapePressed => (GetAsyncKeyState(0x1B) & 0x8000) != 0;
+        /// <summary>Revit が前面にあるときに Esc が押されているか（ほかのアプリでの Esc は数えない）。</summary>
+        public static bool EscapePressed => (GetAsyncKeyState(0x1B) & 0x8000) != 0 && IsOurs(GetForegroundWindow());
+        public static bool IsMinimized(IntPtr hwnd) => IsIconic(hwnd);
         /// <summary>止まっている Revit のメッセージ処理を1回動かし、Idling イベントが来るようにする。</summary>
         public static void Wake(IntPtr hwnd) => PostMessage(hwnd, 0, IntPtr.Zero, IntPtr.Zero);
 
@@ -51,8 +62,86 @@ namespace Tools28.Commands.FloorSeam
         {
             if (hwnd == IntPtr.Zero) return false;
             GetWindowThreadProcessId(hwnd, out uint pid);
-            using (Process me = Process.GetCurrentProcess()) return pid == me.Id;
+            return pid == MyPid;
         }
+
+        private static readonly uint MyPid = GetMyPid();
+        private static uint GetMyPid() { using (Process me = Process.GetCurrentProcess()) return (uint)me.Id; }
+
+        // ---- 裏側での操作（カーソルを動かさず、Revit の画面へ直接知らせる。Revit が前面に無くてもよい） ----
+
+        /// <summary>ビューの描画領域にあたるウィンドウを探す。見つからなければ Zero。</summary>
+        public static IntPtr FindViewWindow(IntPtr main, RECT view)
+        {
+            // Revit がその位置に見えていれば、マウスの操作を実際に受け取るウィンドウがそのまま分かる
+            IntPtr top = WindowFromPoint(new POINT { X = (view.Left + view.Right) / 2, Y = (view.Top + view.Bottom) / 2 });
+            if (IsOurs(top) && Difference(top, view) <= 60) return top;
+
+            // 別のアプリに隠れているときは、位置と大きさがいちばん近いものを選ぶ（同じなら内側のもの）
+            IntPtr best = IntPtr.Zero;
+            int least = 200;
+            EnumProc check = (h, l) =>
+            {
+                if (!IsWindowVisible(h)) return true;
+                int d = Difference(h, view);
+                if (d <= least) { least = d; best = h; }
+                return true;
+            };
+            EnumChildWindows(main, check, IntPtr.Zero);
+            // 別ウィンドウに切り離したビュー
+            EnumWindows((h, l) =>
+            {
+                if (h != main && IsOurs(h) && IsWindowVisible(h)) { check(h, l); EnumChildWindows(h, check, IntPtr.Zero); }
+                return true;
+            }, IntPtr.Zero);
+            return best;
+        }
+
+        private static int Difference(IntPtr h, RECT v) => GetWindowRect(h, out RECT r)
+            ? Math.Abs(r.Left - v.Left) + Math.Abs(r.Top - v.Top) + Math.Abs(r.Right - v.Right) + Math.Abs(r.Bottom - v.Bottom)
+            : int.MaxValue;
+
+        public static string Describe(IntPtr h) =>
+            h == IntPtr.Zero ? "なし" : GetWindowRect(h, out RECT r) ? $"{ClassName(h)} {r.Left},{r.Top}-{r.Right},{r.Bottom}" : ClassName(h);
+
+        public static (int W, int H) ClientSize(IntPtr h) { GetClientRect(h, out RECT r); return (r.Right, r.Bottom); }
+
+        public static POINT ToClient(IntPtr h, POINT p) { ScreenToClient(h, ref p); return p; }
+
+        /// <param name="p">h の中での位置</param>
+        public static void PostClick(IntPtr h, POINT p, int hoverMs)
+        {
+            PostMessage(h, 0x0200, IntPtr.Zero, Pack(p.X + 3, p.Y + 3));   // WM_MOUSEMOVE
+            PostMessage(h, 0x0200, IntPtr.Zero, Pack(p.X, p.Y));
+            Thread.Sleep(hoverMs);
+            // 実際のカーソルは別の場所にあるので、クリックの直前にもう一度位置を知らせる
+            PostMessage(h, 0x0200, IntPtr.Zero, Pack(p.X, p.Y));
+            PostMessage(h, 0x0201, (IntPtr)1, Pack(p.X, p.Y));             // WM_LBUTTONDOWN
+            PostMessage(h, 0x0202, IntPtr.Zero, Pack(p.X, p.Y));           // WM_LBUTTONUP
+        }
+
+        private static IntPtr Pack(int x, int y) => (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+
+        /// <summary>Esc を送る。</summary>
+        public static void PostEscape(IntPtr h)
+        {
+            PostMessage(h, 0x0100, (IntPtr)0x1B, (IntPtr)0x00010001);
+            PostMessage(h, 0x0101, (IntPtr)0x1B, unchecked((IntPtr)(int)0xC0010001));
+        }
+
+        /// <summary>Revit が再計算などで固まっている間、手が空くまで待つ（最長 ms）。</summary>
+        public static void WaitResponsive(IntPtr h, uint ms) => SendPlain(h, 0, IntPtr.Zero, IntPtr.Zero, 0, ms, out _);
+
+        /// <summary>終わったことを知らせるため、Revit が後ろにあるときはタスクバーのボタンを点滅させる。</summary>
+        public static void Flash(IntPtr h)
+        {
+            if (IsOurs(GetForegroundWindow())) return;
+            var info = new FLASHWINFO { hwnd = h, dwFlags = 3 | 12 };       // FLASHW_ALL | FLASHW_TIMERNOFG
+            info.cbSize = (uint)Marshal.SizeOf(typeof(FLASHWINFO));
+            FlashWindowEx(ref info);
+        }
+
+        // ---- 実際のマウスでの操作（裏側での操作が効かないときの予備） ----
 
         /// <summary>その位置に見えているのが Revit の画面で、Revit が前面にあるか（別のアプリをクリックしないため）。</summary>
         public static bool IsRevitAt(POINT p) => IsOurs(WindowFromPoint(p)) && IsOurs(GetForegroundWindow());
@@ -66,7 +155,7 @@ namespace Tools28.Commands.FloorSeam
         {
             // 少しずらしてから合わせると、Revit がエッジを強調表示してくれる
             SetCursorPos(p.X + 3, p.Y + 3); Thread.Sleep(80);
-            SetCursorPos(p.X, p.Y); Thread.Sleep(350);
+            SetCursorPos(p.X, p.Y); Thread.Sleep(200);
             Send(new INPUT { type = 0, u = new INPUTUNION { mi = new MOUSEINPUT { dwFlags = 0x0002 } } });
             Thread.Sleep(40);
             Send(new INPUT { type = 0, u = new INPUTUNION { mi = new MOUSEINPUT { dwFlags = 0x0004 } } });
@@ -106,6 +195,8 @@ namespace Tools28.Commands.FloorSeam
                 int index = items.FindIndex(s => match(s));
                 if (index < 0) continue;
 
+                SendPlain(h, 0x0147, IntPtr.Zero, IntPtr.Zero, AbortIfHung, SendTimeoutMs, out IntPtr current);
+                if ((int)(long)current == index) return true;   // すでに選ばれている
                 SendPlain(h, 0x014E, (IntPtr)index, IntPtr.Zero, AbortIfHung, SendTimeoutMs, out _);         // CB_SETCURSEL
                 int id = GetDlgCtrlID(h) & 0xFFFF;
                 foreach (int code in new[] { 9, 1, 8 })                                                       // SELENDOK, SELCHANGE, CLOSEUP
@@ -114,6 +205,19 @@ namespace Tools28.Commands.FloorSeam
                 if ((int)(long)now == index) return true;
             }
             return false;
+        }
+
+        /// <summary>リボン（WPF の画面）にあたる、ビューより上にあるウィンドウ。</summary>
+        public static List<IntPtr> FindRibbonWindows(IntPtr main, int bottom)
+        {
+            var list = new List<IntPtr>();
+            EnumChildWindows(main, (h, l) =>
+            {
+                if (IsWindowVisible(h) && GetWindowRect(h, out RECT r) && r.Bottom > r.Top && r.Bottom <= bottom + 5
+                    && ClassName(h).StartsWith("HwndWrapper", StringComparison.Ordinal)) list.Add(h);
+                return true;
+            }, IntPtr.Zero);
+            return list;
         }
 
         private static string ClassName(IntPtr h)

@@ -80,13 +80,24 @@ namespace Tools28.Commands.FloorSeam
         /// <summary>試作版で一度にクリックするエッジの上限。</summary>
         private const int TrialLimit = 10;
 
-        /// <summary>ラインワークの「カテゴリ別」の名前（Revit 本体の言語のものを先頭にする）。API から名前を取れないため候補で持つ。</summary>
-        private static IList<string> ByCategoryNames(Document doc)
+        /// <summary>
+        /// リボンの「線種」に出る名前（Revit 本体の言語のものを先頭にする）。
+        /// 日本語版でも API の Category.Name は &lt;Invisible lines&gt; と英語で返り、画面の &lt;非表示&gt; と一致しないため、画面の表記を候補で持つ。
+        /// </summary>
+        private static IList<string> StyleNames(Document doc, bool byCategory)
         {
-            var names = new List<string> { "<カテゴリ別>", "<By Category>", "<按类别>" };
-            string first = doc.Application.Language == Autodesk.Revit.ApplicationServices.LanguageType.Japanese ? names[0]
-                : doc.Application.Language == Autodesk.Revit.ApplicationServices.LanguageType.Chinese_Simplified ? names[2] : names[1];
-            return names.OrderBy(n => n == first ? 0 : 1).ToList();
+            var lang = doc.Application.Language;
+            int own = lang == Autodesk.Revit.ApplicationServices.LanguageType.Japanese ? 0
+                : lang == Autodesk.Revit.ApplicationServices.LanguageType.Chinese_Simplified ? 2 : 1;
+            var names = byCategory
+                ? new List<string> { "<カテゴリ別>", "<By Category>", "<按类别>" }
+                : new List<string> { "<非表示>", "<Invisible lines>", "<不可见线>" };
+            string first = names[own];
+            names.RemoveAt(own);
+            names.Insert(0, first);
+            string api = byCategory ? null : Category.GetCategory(doc, BuiltInCategory.OST_InvisibleLines)?.Name;
+            if (!string.IsNullOrEmpty(api)) names.Add(api);
+            return names;
         }
 
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
@@ -161,10 +172,7 @@ namespace Tools28.Commands.FloorSeam
 
                 Rectangle rect = uiView.GetWindowRectangle();
                 List<ClickBatch> batches = SeamClickPlanner.MakeBatches(view, targets, shapes, rect.Right - rect.Left, rect.Bottom - rect.Top);
-                IList<string> styles = dialog.IsUndo
-                    ? ByCategoryNames(doc)
-                    : new[] { Category.GetCategory(doc, BuiltInCategory.OST_InvisibleLines)?.Name ?? "<Invisible lines>" };
-                LineworkClicker.Start(commandData.Application, view, batches, styles, title,
+                LineworkClicker.Start(commandData.Application, view, batches, StyleNames(doc, dialog.IsUndo), title,
                     dialog.IsUndo ? "FloorSeam.UndoDone" : "FloorSeam.Done", footer);
                 return Result.Succeeded;
             }
