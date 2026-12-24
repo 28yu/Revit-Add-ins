@@ -73,10 +73,22 @@ namespace Tools28.Commands.FloorSeam
         private static string Already(int n) => n > 0 ? "\n" + string.Format(Loc.S("FloorJoin.Already"), n) : "";
     }
 
-    /// <summary>床の境目消し: 平面ビューで隣り合う床の境目の線を見えなくする／元に戻す。</summary>
+    /// <summary>床の境目消し: 平面ビューで隣り合う床の境目の線を、ラインワークの自動操作で非表示にする／元に戻す（試作）。</summary>
     [Transaction(TransactionMode.Manual)]
     public class FloorSeamHideCommand : IExternalCommand
     {
+        /// <summary>試作版で一度にクリックするエッジの上限。</summary>
+        private const int TrialLimit = 10;
+
+        /// <summary>ラインワークの「カテゴリ別」の名前（Revit 本体の言語のものを先頭にする）。API から名前を取れないため候補で持つ。</summary>
+        private static IList<string> ByCategoryNames(Document doc)
+        {
+            var names = new List<string> { "<カテゴリ別>", "<By Category>", "<按类别>" };
+            string first = doc.Application.Language == Autodesk.Revit.ApplicationServices.LanguageType.Japanese ? names[0]
+                : doc.Application.Language == Autodesk.Revit.ApplicationServices.LanguageType.Chinese_Simplified ? names[2] : names[1];
+            return names.OrderBy(n => n == first ? 0 : 1).ToList();
+        }
+
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             string title = Loc.S("FloorSeam.Title");
@@ -90,49 +102,70 @@ namespace Tools28.Commands.FloorSeam
                     return Result.Cancelled;
                 }
                 var view = (ViewPlan)doc.ActiveView;
+                if (LineworkClicker.IsRunning) return Result.Cancelled;
+                if (view.IsTemporaryHideIsolateActive())
+                {
+                    TaskDialog.Show(title, Loc.S("FloorSeam.NeedNoIsolate"));
+                    return Result.Cancelled;
+                }
+                UIView uiView = LineworkClicker.FindUiView(uidoc, view);
+                RevitCommandId linework = RevitCommandId.LookupPostableCommandId(PostableCommand.Linework);
+                if (uiView == null || !commandData.Application.CanPostCommand(linework))
+                {
+                    TaskDialog.Show(title, Loc.S("FloorSeam.CannotStart"));
+                    return Result.Cancelled;
+                }
                 List<Floor> selected = FloorScope.Selected(uidoc);
 
                 var dialog = new FloorSeamDialog(FloorSeamMode.Hide, selected.Count);
                 dialog.SetRevitOwnerCentered(commandData);
                 if (dialog.ShowDialog() != true) return Result.Cancelled;
 
-                // ビュー全体を元に戻すときは、床が残っていなくても線を消せるようにする
                 List<Floor> floors = FloorScope.Resolve(uidoc, dialog.UseSelection, selected);
                 if (floors == null) return Result.Cancelled;
-                List<FloorShape> shapes = dialog.IsUndo && !dialog.UseSelection
-                    ? new List<FloorShape>() : FloorSeamFinder.ReadShapes(floors);
+                List<FloorShape> shapes = FloorSeamFinder.ReadShapes(floors);
 
+                // 以前の方式で描いた白い線が残っていれば片付ける
                 List<ElementId> old = FloorSeamLineService.FindLines(doc, view, dialog.UseSelection ? shapes : null);
-                List<Seam> seams = dialog.IsUndo
-                    ? new List<Seam>()
-                    : FloorSeamLineService.FindSeams(doc, view, shapes, dialog.IncludeStep, dialog.AnyMaterial);
-
-                if (old.Count == 0 && seams.Count == 0)
+                if (old.Count > 0)
                 {
-                    TaskDialog.Show(title, Loc.S(dialog.IsUndo ? "FloorSeam.NoLines" : "FloorSeam.None"));
-                    return Result.Cancelled;
+                    using (var t = new Transaction(doc, Loc.S("FloorSeam.TxnUndo")))
+                    {
+                        t.Start();
+                        doc.Delete(old);
+                        if (!FloorSeamFailures.Commit(t, title)) return Result.Failed;
+                    }
+                }
+                string footer = old.Count > 0 ? "\n\n" + string.Format(Loc.S("FloorSeam.OldRemoved"), old.Count) : "";
+
+                List<ClickTarget> targets = SeamClickPlanner.FindTargets(view, shapes, dialog.IncludeStep, dialog.AnyMaterial, out int partial);
+                if (partial > 0) footer += "\n\n" + string.Format(Loc.S("FloorSeam.Partial"), partial);
+                if (targets.Count == 0)
+                {
+                    TaskDialog.Show(title, Loc.S("FloorSeam.None") + footer);
+                    return old.Count > 0 ? Result.Succeeded : Result.Cancelled;
+                }
+                if (targets.Count > TrialLimit)
+                {
+                    footer += "\n\n" + string.Format(Loc.S("FloorSeam.TrialLimit"), TrialLimit, targets.Count - TrialLimit);
+                    targets = targets.Take(TrialLimit).ToList();
                 }
 
-                int drawn;
-                using (var t = new Transaction(doc, Loc.S(dialog.IsUndo ? "FloorSeam.TxnUndo" : "FloorSeam.Txn")))
+                var ask = new TaskDialog(title)
                 {
-                    t.Start();
-                    FloorSeamFailures.Attach(t);
-                    if (old.Count > 0) doc.Delete(old);   // 前回の線を消してから描き直す（重ねて増やさない）
-                    drawn = FloorSeamLineService.Draw(doc, view, seams);
-                    if (!FloorSeamFailures.Commit(t, title)) return Result.Failed;
-                }
+                    MainInstruction = string.Format(Loc.S("FloorSeam.StartMain"), targets.Count),
+                    MainContent = Loc.S("FloorSeam.StartBody"),
+                    CommonButtons = TaskDialogCommonButtons.Ok | TaskDialogCommonButtons.Cancel,
+                };
+                if (ask.Show() != TaskDialogResult.Ok) return old.Count > 0 ? Result.Succeeded : Result.Cancelled;
 
-                string msg;
-                if (dialog.IsUndo) msg = string.Format(Loc.S("FloorSeam.UndoDone"), old.Count);
-                else if (seams.Count == 0) msg = Loc.S("FloorSeam.None") + "\n" + string.Format(Loc.S("FloorSeam.UndoDone"), old.Count);
-                else
-                {
-                    msg = string.Format(Loc.S("FloorSeam.Done"), drawn);
-                    if (drawn < seams.Count) msg += "\n" + string.Format(Loc.S("FloorSeam.Failed"), seams.Count - drawn);
-                    if (view.GetCategoryHidden(new ElementId(BuiltInCategory.OST_Lines))) msg += "\n\n" + Loc.S("FloorSeam.LinesHidden");
-                }
-                TaskDialog.Show(title, msg);
+                Rectangle rect = uiView.GetWindowRectangle();
+                List<ClickBatch> batches = SeamClickPlanner.MakeBatches(view, targets, shapes, rect.Right - rect.Left, rect.Bottom - rect.Top);
+                IList<string> styles = dialog.IsUndo
+                    ? ByCategoryNames(doc)
+                    : new[] { Category.GetCategory(doc, BuiltInCategory.OST_InvisibleLines)?.Name ?? "<Invisible lines>" };
+                LineworkClicker.Start(commandData.Application, view, batches, styles, title,
+                    dialog.IsUndo ? "FloorSeam.UndoDone" : "FloorSeam.Done", footer);
                 return Result.Succeeded;
             }
             catch (Exception ex)

@@ -35,7 +35,7 @@ namespace Tools28.Commands.FloorSeam
         {
             foreach (FloorEdge e in a.Edges)
             {
-                if (FloorSeamFinder.FindOverlaps(e, b.Edges, FloorSeamFinder.JoinTolerance, true, anyMaterial, null).Count > 0)
+                if (FloorSeamFinder.FindOverlaps(e, b.Edges, FloorSeamFinder.JoinTolerance, true, anyMaterial).Count > 0)
                     return true;
             }
             return (anyMaterial || a.MainMaterialId == b.MainMaterialId) && Overlaps(a, b);

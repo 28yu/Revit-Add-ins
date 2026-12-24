@@ -40,7 +40,7 @@ cat > "$WORK/check.csproj" <<XML
     <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="\$(RevitVersion).*" />
     <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="\$(RevitVersion).*" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" Condition="'\$(TargetFramework)'=='net48'" />
-    <Reference Include="PresentationFramework;PresentationCore;WindowsBase;System.Xaml;System.Windows.Forms;System.Drawing;System.Net.Http;System.IO.Compression;System.IO.Compression.FileSystem;Microsoft.CSharp" Condition="'\$(TargetFramework)'=='net48'" />
+    <Reference Include="UIAutomationClient;UIAutomationTypes;PresentationFramework;PresentationCore;WindowsBase;System.Xaml;System.Windows.Forms;System.Drawing;System.Net.Http;System.IO.Compression;System.IO.Compression.FileSystem;Microsoft.CSharp" Condition="'\$(TargetFramework)'=='net48'" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF;Microsoft.WindowsDesktop.App.WindowsForms" Condition="'\$(TargetFramework)'!='net48'" />
     <Compile Include="gen/*.cs" />
     <Compile Include="$REPO/**/*.cs" Exclude="$REPO/Renderer/**;$REPO/**/bin/**;$REPO/**/obj/**" />

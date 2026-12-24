@@ -13,6 +13,8 @@ namespace Tools28.Commands.FloorSeam
         /// <summary>進行方向の左側が床の内側なら +1、右側なら -1。</summary>
         public int InnerSide;
         public ElementId MaterialId;
+        /// <summary>元のエッジの番号（だ円などは1本のエッジを複数に分けて持つため、同じ番号になる）。</summary>
+        public int Source;
         public double MinX, MinY, MaxX, MaxY;
 
         public double ZAt(double t) => Z0 + (Z1 - Z0) * t;
@@ -37,13 +39,6 @@ namespace Tools28.Commands.FloorSeam
         public List<FloorEdge> Edges = new List<FloorEdge>();
         /// <summary>いちばん大きい上面のマテリアル。</summary>
         public ElementId MainMaterialId = ElementId.InvalidElementId;
-    }
-
-    /// <summary>隣り合う床の境目の1区間。Curve は高さ 0 の平面上。</summary>
-    internal class Seam
-    {
-        public Curve Curve;
-        public double MinX, MinY, MaxX, MaxY;
     }
 
     /// <summary>床の輪郭を取り出し、隣り合う床の境目を探す。</summary>
@@ -93,9 +88,8 @@ namespace Tools28.Commands.FloorSeam
         /// 輪郭 a のうち、輪郭群 others と「床が反対側どうしで」重なる区間を返す。
         /// 上下に積まれた床の外周（同じ側どうし）は境目ではないので含めない。
         /// </summary>
-        /// <param name="visibleAt">その位置（x, y, 上側の高さ）が条件を満たすか。null なら調べない。</param>
         public static List<KeyValuePair<double, double>> FindOverlaps(FloorEdge a, IList<FloorEdge> others,
-            double tol, bool includeStep, bool anyMaterial, Func<XYZ, XYZ, bool> visibleAt)
+            double tol, bool includeStep, bool anyMaterial)
         {
             var near = others.Where(b => a.BoxNear(b, tol)
                 && (anyMaterial || a.MaterialId == b.MaterialId)).ToList();
@@ -116,22 +110,13 @@ namespace Tools28.Commands.FloorSeam
                     if (ia.DotProduct(b.InnerDir(tb)) > -0.99) continue;   // 平行で、床が反対側にあるものだけ
                     double zb = b.ZAt(tb);
                     if (!includeStep && Math.Abs(za - zb) > SameLevelTolerance) continue;
-                    if (visibleAt == null || visibleAt(new XYZ(p.X, p.Y, Math.Max(za, zb)), ia)) return true;
+                    return true;
                 }
                 return false;
             }
 
             return IntervalFinder.Find(Test, len, SampleStep)
                 .Where(k => (k.Value - k.Key) * len >= MinSeamLength).ToList();
-        }
-
-        public static Seam CreateSeam(Curve flat, double t0, double t1)
-        {
-            Curve c = flat.Clone();
-            if (t0 > 0 || t1 < 1) c.MakeBound(flat.ComputeRawParameter(t0), flat.ComputeRawParameter(t1));
-            var s = new Seam { Curve = c };
-            SetBox(c, out s.MinX, out s.MinY, out s.MaxX, out s.MaxY);
-            return s;
         }
 
         private static FloorShape ReadShape(Floor floor)
@@ -143,6 +128,7 @@ namespace Tools28.Commands.FloorSeam
             var shape = new FloorShape { Floor = floor, Box = box };
             shape.Solids.AddRange(Solids(ge));
             double maxArea = 0;
+            int source = 0;
             foreach (Solid solid in shape.Solids)
             {
                 foreach (Face face in solid.Faces)
@@ -156,7 +142,10 @@ namespace Tools28.Commands.FloorSeam
                             // 同じ床の中の折れ線（上面どうしの境）は輪郭ではない
                             Face f0 = edge.GetFace(0), f1 = edge.GetFace(1);
                             if (f0 != null && f1 != null && IsTop(f0) && IsTop(f1)) continue;
+                            int before = shape.Edges.Count;
                             AddEdges(shape.Edges, edge.AsCurve(), face);
+                            source++;
+                            for (int i = before; i < shape.Edges.Count; i++) shape.Edges[i].Source = source;
                         }
                     }
                 }

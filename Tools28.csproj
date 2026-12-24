@@ -57,6 +57,12 @@
     <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
   </ItemGroup>
 
+  <!-- 床の境目消し: リボンの線種を自動で選ぶために使う（.NET 8 では WPF に含まれる） -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
+  </ItemGroup>
+
   <!-- リソースファイル -->
   <ItemGroup>
     <Resource Include="Resources\Icons\both.png" />
