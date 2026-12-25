@@ -73,13 +73,10 @@ namespace Tools28.Commands.FloorSeam
         private static string Already(int n) => n > 0 ? "\n" + string.Format(Loc.S("FloorJoin.Already"), n) : "";
     }
 
-    /// <summary>床の境目消し: 平面ビューで隣り合う床の境目の線を、ラインワークの自動操作で非表示にする／元に戻す（試作）。</summary>
+    /// <summary>床の境目消し: 平面ビューで隣り合う床の境目の線を、ラインワークの自動操作で非表示にする／元に戻す。</summary>
     [Transaction(TransactionMode.Manual)]
     public class FloorSeamHideCommand : IExternalCommand
     {
-        /// <summary>試作版で一度にクリックするエッジの上限。</summary>
-        private const int TrialLimit = 10;
-
         /// <summary>
         /// リボンの「線種」に出る名前（Revit 本体の言語のものを先頭にする）。
         /// 日本語版でも API の Category.Name は &lt;Invisible lines&gt; と英語で返り、画面の &lt;非表示&gt; と一致しないため、画面の表記を候補で持つ。
@@ -155,11 +152,6 @@ namespace Tools28.Commands.FloorSeam
                 {
                     TaskDialog.Show(title, Loc.S("FloorSeam.None") + footer);
                     return old.Count > 0 ? Result.Succeeded : Result.Cancelled;
-                }
-                if (targets.Count > TrialLimit)
-                {
-                    footer += "\n\n" + string.Format(Loc.S("FloorSeam.TrialLimit"), TrialLimit, targets.Count - TrialLimit);
-                    targets = targets.Take(TrialLimit).ToList();
                 }
 
                 var ask = new TaskDialog(title)

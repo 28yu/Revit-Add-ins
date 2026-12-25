@@ -5,7 +5,7 @@ using System.Windows.Automation;
 
 namespace Tools28.Commands.FloorSeam
 {
-    /// <summary>Revit のリボンにあるコンボボックスを、UI オートメーションで操作して選ぶ。UI スレッド以外から呼ぶこと。</summary>
+    /// <summary>Revit のリボンにあるコンボボックスを、UI オートメーションで操作して選ぶ（LineworkStyleCombo で選べないときの予備）。UI スレッド以外から呼ぶこと。</summary>
     internal class RibbonComboSelector
     {
         /// <summary>中身を調べて、目的の線種が無いと分かったもの（開いて調べるのは遅いので、2回は調べない）。</summary>
@@ -22,7 +22,8 @@ namespace Tools28.Commands.FloorSeam
                 try
                 {
                     var info = c.Current;
-                    if (!info.IsOffscreen && info.IsEnabled && !info.BoundingRectangle.IsEmpty && info.BoundingRectangle.Top <= bottom)
+                    // プロパティ欄のタイプ選択は、さわると「タイプを変更」の記録が残るので除く
+                    if (info.AutomationId != "TypeSelector" && !info.IsOffscreen && info.IsEnabled && !info.BoundingRectangle.IsEmpty && info.BoundingRectangle.Top <= bottom)
                         combos.Add(c);
                 }
                 catch (ElementNotAvailableException) { }

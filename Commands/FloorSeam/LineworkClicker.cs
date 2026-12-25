@@ -11,7 +11,7 @@ using Tools28.Localization;
 namespace Tools28.Commands.FloorSeam
 {
     /// <summary>
-    /// ラインワークツールを起動し、線種を選んで、エッジを順番に自動クリックする（試作）。
+    /// ラインワークツールを起動し、線種を選んで、エッジを順番に自動クリックする。
     /// ラインワークには API が無く、PostCommand で起動することしかできないため、残りは画面操作で行う。
     ///
     /// 流れ（1回分＝ClickBatch ごと）:
@@ -48,6 +48,8 @@ namespace Tools28.Commands.FloorSeam
         private volatile bool _realMouse;       // 実際のマウスを動かす方式（予備）
         private volatile bool _restart;          // 方式を切り替えて最初からやり直す
         private readonly ManualResetEventSlim _resumed = new ManualResetEventSlim();   // ツールが終わり、Revit に処理が戻った
+        private readonly System.Windows.Threading.Dispatcher _dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        private bool _staleCombo;                // ツールの起動前から「線種」が画面に残っている
         private readonly RibbonComboSelector _ribbon = new RibbonComboSelector();
         private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
         private int _done, _noReaction, _errors;
@@ -88,7 +90,8 @@ namespace Tools28.Commands.FloorSeam
 
         private void OnDocumentChanged(object sender, DocumentChangedEventArgs e)
         {
-            if (_step != Step.Running) return;
+            // 何も変えない記録（プロパティ欄の「タイプを変更」など）は、クリックの結果ではないので数えない
+            if (_step != Step.Running || e.GetModifiedElementIds().Count == 0) return;
             _changes++;
             DiagLog.Write($"[Linework] 変更: {string.Join(", ", e.GetTransactionNames())} 対象={string.Join(",", e.GetModifiedElementIds().Take(5))}");
         }
@@ -185,6 +188,7 @@ namespace Tools28.Commands.FloorSeam
             DiagLog.Write($"[Linework] {_clock.ElapsedMilliseconds}ms 床 {_batch.FloorIds.Count} 枚: ビュー {rect.Left},{rect.Top}-{rect.Right},{rect.Bottom} クリック {string.Join(" / ", points.Select(p => p.X + "," + p.Y))}");
             if (points.Count == 0) { _step = Step.Prepare; return; }
 
+            _staleCombo = LineworkStyleCombo.Find() != null;
             _step = Step.Running;
             var area = new ScreenInput.RECT { Left = rect.Left, Top = rect.Top, Right = rect.Right, Bottom = rect.Bottom };
             _app.PostCommand(RevitCommandId.LookupPostableCommandId(PostableCommand.Linework));
@@ -338,22 +342,42 @@ namespace Tools28.Commands.FloorSeam
         /// <summary>ラインワークの線種が出てくるのを待って選ぶ。</summary>
         private bool SelectStyle(int viewTop)
         {
-            var seen = new List<string>();
+            // 前の回の「線種」がまだ残っていたら、今回のものに置き換わるまで少し待つ
+            if (_staleCombo) Thread.Sleep(500);
+
+            string info = null, last = null;
+            bool changed = false;
             var t = System.Diagnostics.Stopwatch.StartNew();
-            while (t.ElapsedMilliseconds < 4000)
+            while (t.ElapsedMilliseconds < 5000)
             {
                 if (ScreenInput.EscapePressed) { _abort = Loc.S("FloorSeam.AbortUser"); return false; }
+                var state = LineworkStyleCombo.State.NotFound;
                 try
                 {
-                    if (ScreenInput.SelectInWin32Combo(_hwnd, _match, seen)
-                        || ScreenInput.FindRibbonWindows(_hwnd, viewTop).Any(h => _ribbon.Select(h, viewTop, _match, seen)))
-                        return true;
+                    _dispatcher.Invoke(new Action(() => state = LineworkStyleCombo.Select(_match, out info)));
                 }
-                catch (Exception ex) { seen.Add("失敗: " + ex.Message); }
-                Thread.Sleep(80);
+                catch (Exception ex) { info = ex.Message; }
+                if (state == LineworkStyleCombo.State.Ready)
+                {
+                    if (changed) ScreenInput.WaitResponsive(_hwnd, 5000);
+                    return true;
+                }
+                changed |= state == LineworkStyleCombo.State.Changed;
+                last = $"{state} {info}";
+                // 候補が読めない作りなら、待っても変わらない
+                if (state == LineworkStyleCombo.State.NoMatch && t.ElapsedMilliseconds > 1000) break;
+                Thread.Sleep(50);
             }
-            // リボンの場所を見分けられなかったときのため、最後に Revit の画面全体から探す（遅い）
-            try { if (_ribbon.Select(_hwnd, viewTop, _match, seen)) return true; }
+            DiagLog.Write("[Linework] 線種を直接選べません: " + last);
+
+            // 予備: UI オートメーションなどで探す（遅い）
+            var seen = new List<string>();
+            try
+            {
+                if (ScreenInput.SelectInWin32Combo(_hwnd, _match, seen)
+                    || ScreenInput.FindRibbonWindows(_hwnd, viewTop).Any(h => _ribbon.Select(h, viewTop, _match, seen)))
+                    return true;
+            }
             catch (Exception ex) { seen.Add("失敗: " + ex.Message); }
             DiagLog.Write("[Linework] 線種を自動で選べません。見つかった一覧:\n  " + string.Join("\n  ", seen.Distinct().Take(60)));
             return false;
